@@ -162,7 +162,7 @@ object JellyfinClient {
 
     fun authHeader(deviceId: String, token: String? = null): String {
         return buildString {
-            append("""MediaBrowser Client="ReelFin Android", Device="Android", DeviceId="$deviceId", Version="1.1.0"""")
+            append("""MediaBrowser Client="ReelFin Android", Device="Android", DeviceId="$deviceId", Version="0.1.0"""")
             if (!token.isNullOrBlank()) {
                 append(""", Token="$token"""")
             }
