@@ -68,7 +68,7 @@ You can switch modes or add/remove sources anytime from the top-right **Account 
   - Hardware acceleration + bundled FFmpeg decoder fallback for AC3, E-AC3, DTS, TrueHD, FLAC, Opus, Vorbis, HEVC, VP9, and AV1
   - Direct seekable SMB2/SMB3 streaming (512 KB read-ahead buffer) and Jellyfin Direct Play + automatic HLS transcode fallback
   - Instant zero-rebuffer embedded MKV/MP4 audio & subtitle track switching plus external WebVTT / SRT / ASS subtitles
-  - Automatic landscape immersive fullscreen with keep-screen-awake, frosted-glass controls, **double-tap ±10s**, **brightness/volume swipe gestures**, slide-in **Audio / Subtitles / Quality / Speed / Chapters** drawer, **Lock**, **Rotate**, **Fit / Zoom / Fill**, and **Up Next** card.
+  - Minimalist immersive landscape cinema HUD featuring **transparent movie/show title logos**, floating **`-10s` / Play / `+30s`** transport controls, **vertical side Volume & Brightness slider pills**, Cinema Amber vertical-thumb scrubber, **Sleep Timer**, **Picture-in-Picture (PiP)**, live **`4K | DIRECT`** quality badge, unified **Audio & Subtitles** drawer, **Media Info** panel, **Lock**, **Rotate**, **Fit / Zoom / Fill**, and **Up Next** card.
 - **Library Browsing** — Continue Watching, Next Up, Movies, Series with Season/Episode picker & Cast & Crew, Genre filters, My List (Favorites), Watched sync, and instant Search.
 - **Local LAN Support** — Connects directly to `http://192.168.x.x` Jellyfin servers and SMB shares on home Wi-Fi as well as `https://` remote servers.
 

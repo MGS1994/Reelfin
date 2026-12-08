@@ -35,6 +35,7 @@ data class SmbMediaRecord(
     val cast: List<PersonInfo> = emptyList(),
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val logoUrl: String? = null,
     val resolution: String? = null,
     val tmdbId: Int? = null,
     val matchSource: String = "FILENAME", // "NFO", "TMDB", "FILENAME"
@@ -90,6 +91,7 @@ class SmbCatalogDatabase(context: Context) :
                 cast_json TEXT NOT NULL DEFAULT '[]',
                 poster_url TEXT,
                 backdrop_url TEXT,
+                logo_url TEXT,
                 resolution TEXT,
                 tmdb_id INTEGER,
                 match_source TEXT NOT NULL DEFAULT 'FILENAME',
@@ -107,7 +109,11 @@ class SmbCatalogDatabase(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial schema v1
+        if (oldVersion < 2) {
+            runCatching {
+                db.execSQL("ALTER TABLE smb_media_items ADD COLUMN logo_url TEXT")
+            }
+        }
     }
 
     // --- Indexed Folders ---
@@ -247,6 +253,22 @@ class SmbCatalogDatabase(context: Context) :
     }
 
     @Synchronized
+    fun updateLogoUrl(itemId: String, logoUrl: String) {
+        val values = ContentValues().apply {
+            put("logo_url", logoUrl)
+        }
+        writableDatabase.update("smb_media_items", values, "id = ?", arrayOf(itemId))
+    }
+
+    @Synchronized
+    fun updateSeriesLogoUrl(seriesKey: String, logoUrl: String) {
+        val values = ContentValues().apply {
+            put("logo_url", logoUrl)
+        }
+        writableDatabase.update("smb_media_items", values, "series_key = ?", arrayOf(seriesKey))
+    }
+
+    @Synchronized
     fun deleteByShare(shareId: String) {
         writableDatabase.delete("indexed_folders", "share_id = ?", arrayOf(shareId))
         writableDatabase.delete("smb_media_items", "share_id = ?", arrayOf(shareId))
@@ -271,6 +293,7 @@ class SmbCatalogDatabase(context: Context) :
             put("cast_json", gson.toJson(r.cast))
             put("poster_url", r.posterUrl)
             put("backdrop_url", r.backdropUrl)
+            put("logo_url", r.logoUrl)
             put("resolution", r.resolution)
             if (r.tmdbId != null) put("tmdb_id", r.tmdbId) else putNull("tmdb_id")
             put("match_source", r.matchSource)
@@ -322,6 +345,7 @@ class SmbCatalogDatabase(context: Context) :
             cast = castList,
             posterUrl = c.getString(c.getColumnIndexOrThrow("poster_url")),
             backdropUrl = c.getString(c.getColumnIndexOrThrow("backdrop_url")),
+            logoUrl = c.getColumnIndex("logo_url").let { idx -> if (idx >= 0) c.getString(idx) else null },
             resolution = c.getString(c.getColumnIndexOrThrow("resolution")),
             tmdbId = optInt("tmdb_id"),
             matchSource = c.getString(c.getColumnIndexOrThrow("match_source")) ?: "FILENAME",
@@ -336,7 +360,7 @@ class SmbCatalogDatabase(context: Context) :
 
     companion object {
         private const val DB_NAME = "reelfin_smb_catalog.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         fun makeItemId(shareId: String, relativePath: String): String =
             "smb:$shareId:${SmbClientManager.sanitizeRelativePath(relativePath)}"

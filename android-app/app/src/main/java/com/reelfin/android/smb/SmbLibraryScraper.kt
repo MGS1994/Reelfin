@@ -100,6 +100,15 @@ object SmbLibraryScraper {
                                     "backdrop"
                                 )
                             )
+                            var logoUrl = cacheLocalArtwork(
+                                ds, share.id, siblings, artDir,
+                                preferredNames = listOf(
+                                    "$videoStem-clearlogo",
+                                    "$videoStem-logo",
+                                    "clearlogo",
+                                    "logo"
+                                )
+                            )
 
                             var title = nfo?.title ?: parsed.cleanTitle
                             var seriesTitle = if (parsed.isEpisode) {
@@ -130,6 +139,7 @@ object SmbLibraryScraper {
                                     if (cast.isEmpty()) cast = seriesMeta.cast
                                     if (posterUrl.isNullOrBlank()) posterUrl = seriesMeta.posterUrl
                                     if (backdropUrl.isNullOrBlank()) backdropUrl = seriesMeta.backdropUrl
+                                    if (logoUrl.isNullOrBlank()) logoUrl = seriesMeta.logoUrl
 
                                     val sNum = nfo?.seasonNumber ?: parsed.seasonNumber ?: 1
                                     val eNum = nfo?.episodeNumber ?: parsed.episodeNumber ?: 1
@@ -158,6 +168,7 @@ object SmbLibraryScraper {
                                     if (cast.isEmpty()) cast = movieMeta.cast
                                     if (posterUrl.isNullOrBlank()) posterUrl = movieMeta.posterUrl
                                     if (backdropUrl.isNullOrBlank()) backdropUrl = movieMeta.backdropUrl
+                                    if (logoUrl.isNullOrBlank()) logoUrl = movieMeta.logoUrl
                                     matchSource = "OPEN_META"
                                 }
                             }
@@ -184,6 +195,7 @@ object SmbLibraryScraper {
                                 cast = cast,
                                 posterUrl = posterUrl,
                                 backdropUrl = backdropUrl ?: posterUrl,
+                                logoUrl = logoUrl,
                                 resolution = parsed.resolution,
                                 tmdbId = nfo?.tmdbId,
                                 matchSource = matchSource,
@@ -252,6 +264,7 @@ object SmbLibraryScraper {
                     cast = movie.cast.ifEmpty { meta.cast },
                     posterUrl = movie.posterUrl?.takeIf { it.isNotBlank() } ?: meta.posterUrl,
                     backdropUrl = movie.backdropUrl?.takeIf { it.isNotBlank() } ?: meta.backdropUrl ?: meta.posterUrl,
+                    logoUrl = movie.logoUrl?.takeIf { it.isNotBlank() } ?: meta.logoUrl,
                     matchSource = "OPEN_META",
                     updatedMs = System.currentTimeMillis()
                 )
@@ -298,6 +311,7 @@ object SmbLibraryScraper {
                             ?: epMeta?.stillUrl
                             ?: meta.backdropUrl
                             ?: meta.posterUrl,
+                        logoUrl = ep.logoUrl?.takeIf { it.isNotBlank() } ?: meta.logoUrl,
                         matchSource = "OPEN_META",
                         updatedMs = System.currentTimeMillis()
                     )
@@ -334,6 +348,7 @@ object SmbLibraryScraper {
                 cast = detail.cast,
                 posterUrl = detail.posterUrl ?: candidate.posterUrl,
                 backdropUrl = detail.backdropUrl ?: candidate.backdropUrl ?: detail.posterUrl ?: candidate.posterUrl,
+                logoUrl = detail.logoUrl,
                 matchSource = "OPEN_META",
                 updatedMs = System.currentTimeMillis()
             )
@@ -361,6 +376,7 @@ object SmbLibraryScraper {
                         cast = detail.cast,
                         posterUrl = detail.posterUrl ?: candidate.posterUrl,
                         backdropUrl = epMeta?.stillUrl ?: detail.backdropUrl ?: candidate.backdropUrl ?: detail.posterUrl,
+                        logoUrl = detail.logoUrl,
                         matchSource = "OPEN_META",
                         updatedMs = System.currentTimeMillis()
                     )

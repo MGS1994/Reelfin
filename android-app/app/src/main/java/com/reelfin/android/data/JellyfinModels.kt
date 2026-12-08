@@ -90,6 +90,8 @@ data class JellyfinItem(
     @SerializedName("BackdropImageTags") val backdropImageTags: List<String>? = null,
     @SerializedName("ParentBackdropItemId") val parentBackdropItemId: String? = null,
     @SerializedName("ParentBackdropImageTags") val parentBackdropImageTags: List<String>? = null,
+    @SerializedName("ParentLogoItemId") val parentLogoItemId: String? = null,
+    @SerializedName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
     @SerializedName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
     @SerializedName("Chapters") val chapters: List<ChapterInfo>? = null,
     @SerializedName("People") val people: List<PersonInfo>? = null,

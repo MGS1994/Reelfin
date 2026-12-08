@@ -41,6 +41,7 @@ data class ResolvedMediaMetadata(
     val cast: List<PersonInfo> = emptyList(),
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val logoUrl: String? = null,
     val episodes: List<ResolvedEpisodeMetadata> = emptyList()
 )
 
@@ -291,6 +292,7 @@ object OpenMetadataClient {
             cast = cast,
             posterUrl = meta.optString("poster").takeIf { it.startsWith("http") },
             backdropUrl = meta.optString("background").takeIf { it.startsWith("http") },
+            logoUrl = meta.optString("logo").takeIf { it.startsWith("http") },
             episodes = episodes
         )
     }
@@ -549,6 +551,7 @@ object OpenMetadataClient {
             cast = primary.cast.ifEmpty { secondary.cast },
             posterUrl = primary.posterUrl?.takeIf { it.isNotBlank() } ?: secondary.posterUrl,
             backdropUrl = primary.backdropUrl?.takeIf { it.isNotBlank() } ?: secondary.backdropUrl,
+            logoUrl = primary.logoUrl?.takeIf { it.isNotBlank() } ?: secondary.logoUrl,
             episodes = primary.episodes.ifEmpty { secondary.episodes }
         )
     }

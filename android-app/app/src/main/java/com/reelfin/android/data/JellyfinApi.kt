@@ -201,6 +201,17 @@ object JellyfinClient {
         }
     }
 
+    fun logoUrl(session: ServerSession, item: JellyfinItem): String {
+        val encodedToken = Uri.encode(session.accessToken)
+        return when {
+            !item.imageTags?.get("Logo").isNullOrBlank() ->
+                "${session.serverUrl}/Items/${item.id}/Images/Logo?maxWidth=480&quality=90&api_key=$encodedToken"
+            !item.parentLogoItemId.isNullOrBlank() && !item.parentLogoImageTag.isNullOrBlank() ->
+                "${session.serverUrl}/Items/${item.parentLogoItemId}/Images/Logo?maxWidth=480&quality=90&api_key=$encodedToken"
+            else -> ""
+        }
+    }
+
     fun directStreamUrl(session: ServerSession, item: JellyfinItem): String {
         val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)

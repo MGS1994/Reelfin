@@ -33,6 +33,7 @@ data class UnifiedMediaItem(
     val resolutionLabel: String? = null,
     val posterUrl: String = "",
     val backdropUrl: String = "",
+    val logoUrl: String = "",
     val cast: List<PersonInfo> = emptyList(),
     val jellyfinItem: JellyfinItem? = null,
     val smbRecord: SmbMediaRecord? = null,
@@ -68,6 +69,7 @@ object UnifiedMediaMapper {
             resolutionLabel = item.resolutionLabel,
             posterUrl = JellyfinClient.posterUrl(session, item),
             backdropUrl = JellyfinClient.backdropUrl(session, item),
+            logoUrl = JellyfinClient.logoUrl(session, item),
             cast = item.people.orEmpty(),
             jellyfinItem = item
         )
@@ -95,6 +97,7 @@ object UnifiedMediaMapper {
             resolutionLabel = record.resolution,
             posterUrl = record.posterUrl ?: "",
             backdropUrl = record.backdropUrl ?: record.posterUrl ?: "",
+            logoUrl = record.logoUrl ?: "",
             cast = record.cast,
             smbRecord = record,
             smbShare = share,
@@ -147,6 +150,7 @@ object UnifiedMediaMapper {
                     resolutionLabel = rep.resolutionLabel,
                     posterUrl = rep.posterUrl,
                     backdropUrl = rep.backdropUrl,
+                    logoUrl = rep.logoUrl,
                     cast = rep.cast,
                     smbShare = rep.smbShare,
                     smbSeriesKey = seriesKey,
