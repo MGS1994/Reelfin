@@ -12,8 +12,10 @@ android {
         applicationId = "com.reelfin.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.0"
+        val ciVersionName = (project.findProperty("reelfinVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.2.0"
+        val ciVersionCode = (project.findProperty("reelfinVersionCode") as? String)?.toIntOrNull() ?: 200
+        versionCode = ciVersionCode
+        versionName = ciVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -42,6 +44,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

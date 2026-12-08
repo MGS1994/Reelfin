@@ -84,6 +84,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.reelfin.android.BuildConfig
 import com.reelfin.android.data.AuthRequest
 import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.data.JellyfinItem
@@ -326,7 +327,7 @@ fun ReelFinApp() {
                     Text("Signed in as ${activeSession.username}", color = TextPrimary, fontSize = 13.sp)
                     Text(activeSession.serverUrl, color = TextSecondary, fontSize = 12.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text("ReelFin v0.1.0 · Hardware + FFmpeg Engine", color = TextMuted, fontSize = 11.sp)
+                    Text("ReelFin v${BuildConfig.VERSION_NAME} · Hardware + FFmpeg Engine", color = TextMuted, fontSize = 11.sp)
                 }
             },
             confirmButton = {

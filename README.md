@@ -1,23 +1,48 @@
-# ReelFin (v0.1.0)
+<!-- AUTO_VERSION_START -->
+# ReelFin (v0.2.0)
+<!-- AUTO_VERSION_END -->
 
-A cinema-grade **Jellyfin** streaming client available as both a **native Android app** (Kotlin, Jetpack Compose, AndroidX Media3 ExoPlayer) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
+<!-- AUTO_DESCRIPTION_START -->
+A modern, fluid **Jellyfin** cinema streaming client (**v0.2.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
+<!-- AUTO_DESCRIPTION_END -->
+
+---
+
+## Quick Download
+
+<!-- AUTO_DOWNLOAD_START -->
+- **Latest Android APK (v0.2.0)**: [Download ReelFin-v0.2.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.2.0/ReelFin-v0.2.0.apk)
+- **All Releases & History**: [View GitHub Releases](https://github.com/MGS1994/Reelfin/releases)
+<!-- AUTO_DOWNLOAD_END -->
+
+---
+
+## Latest Release Notes
+
+<!-- AUTO_RELEASE_NOTES_START -->
+### v0.2.0
+- Redesigned Android app with edge-to-edge fluid transitions, floating frosted-glass navigation dock, swipeable full-bleed hero carousel, shimmer skeletons, and tactile spring touch feedback.
+- Upgraded player to Media3 ExoPlayer 1.6.1 + Jellyfin FFmpeg all-codec decoder (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1) with instant embedded audio/subtitle switching and frosted slide-in settings drawer.
+- Added fully automated GitHub Release publishing with auto-incremented versions, commit release notes, and README synchronization on every push to `main`.
+
+_See [CHANGELOG.md](CHANGELOG.md) for full release history._
+<!-- AUTO_RELEASE_NOTES_END -->
 
 ---
 
 ## Features
 
 ### Native Android App (`android-app/`)
+- **Modern Fluid Cinema UI** — True edge-to-edge transparent system bars, swipeable full-bleed hero carousel, floating translucent glass bottom dock, spring press physics, shimmer loading skeletons, and 150 MB Coil disk/memory artwork cache.
 - **Persistent Encrypted Login** — Sign in once with username/password or **Quick Connect**; credentials stay securely saved across app restarts via `EncryptedSharedPreferences`.
-- **Full-Screen Cinema Player (Media3 ExoPlayer)**
-  - Automatic landscape immersive fullscreen with keep-screen-awake
-  - Auto-hiding playback controls with seekbar and timecodes
-  - **Double-tap** left/right to seek ±10 seconds
-  - **Vertical swipe gestures** for brightness (left) and volume (right)
-  - **Screen Lock**, **Rotate**, and **Fit / Zoom / Fill** aspect ratio toggle
-  - **Subtitles (WebVTT)**, **Audio Track**, **Playback Speed** (`0.75x`–`2.0x`), and **Chapters**
-  - **Direct Play** with automatic **HLS transcoding fallback** (`1080p`, `720p`, `480p`)
-  - Automatic **Up Next** prompt and live watch-progress sync back to Jellyfin
-- **Library Browsing** — Home hero spotlight, Continue Watching, Next Up, Movies, Series with Season/Episode picker, My List (Favorites), Watched status toggle, and Search.
+- **All-Codec Cinema Player (Media3 ExoPlayer + Jellyfin FFmpeg)**
+  - Hardware acceleration + bundled FFmpeg decoder fallback for AC3, E-AC3, DTS, TrueHD, FLAC, Opus, Vorbis, HEVC, VP9, and AV1
+  - Instant zero-rebuffer embedded MKV/MP4 audio & subtitle track switching plus external WebVTT subtitles
+  - Automatic landscape immersive fullscreen with keep-screen-awake and frosted-glass controls
+  - **Double-tap** left/right to seek ±10 seconds and **vertical swipe gestures** for brightness (left) & volume (right)
+  - Slide-in frosted **Audio, Subtitles, Quality, Playback Speed (`0.5x`–`2.0x`), and Chapters** drawer
+  - **Screen Lock**, **Rotate**, **Fit / Zoom / Fill** aspect ratio, **Direct Play** with automatic **HLS transcode fallback**, **Up Next** card, and live watch-progress sync
+- **Library Browsing** — Continue Watching, Next Up, Movies, Series with Season/Episode picker & Cast & Crew, Genre filters, My List (Favorites), Watched sync, and instant Search.
 - **Local LAN Support** — Connects directly to `http://192.168.x.x` Jellyfin servers on home Wi-Fi as well as `https://` remote servers.
 
 ### Web & PWA Client (`src/`)
@@ -27,55 +52,30 @@ A cinema-grade **Jellyfin** streaming client available as both a **native Androi
 
 ---
 
-## Get the Android APK
+## Automated Releases (CI/CD)
 
-### Option 1: Build Automatically on GitHub (No Android Studio Required)
-1. Open the **Actions** tab in this repository.
-2. Select **Build ReelFin Android APK** (runs automatically on pushes to `android-app/`, or click **Run workflow**).
-3. When the build completes, scroll to **Artifacts** and download **ReelFin-Android-APK**.
-4. Unzip the download on your Android device and install `app-debug.apk`.
-
-### Option 2: Build Locally in Android Studio
-1. Clone this repository and open the `android-app/` folder in **Android Studio** (Koala / Ladybug / Meerkat or newer).
-2. Wait for Gradle to sync (Android SDK 35, JDK 17).
-3. Click **Run** to deploy directly to a connected device, or select **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+Every push to `main` automatically runs `.github/workflows/build-android-apk.yml`:
+1. Computes the next semantic version (`v0.2.0` → `v0.2.1` → `v0.2.2`...) and monotonically increasing Android `versionCode`.
+2. Builds the versioned Android APK (`ReelFin-vX.Y.Z.apk`) with the live release version stamped into the app.
+3. Generates commit-based release notes, updates `README.md` and `CHANGELOG.md` (committed with `[skip ci]` to prevent loops), and publishes a live **GitHub Release** with the APK attached.
+4. To jump to a new `minor` (e.g. `v0.3.0`) or `major` (e.g. `v1.0.0`) version, open **Actions → Build & Release ReelFin Android APK → Run workflow** and select the desired bump level.
+5. *(Optional)* To also auto-update the GitHub repository's top-right **About** description on every release, add a Fine-Grained Personal Access Token with *Repository Administration: Read & Write* as a repository secret named `REPO_ADMIN_TOKEN`.
 
 ---
 
-## Run the Web / PWA Client Locally
+## Build Locally
 
-### Prerequisites
-- Node.js 20+ (or Bun)
+### Android Studio
+1. Open the `android-app/` folder in **Android Studio** (Ladybug / Meerkat or newer).
+2. Wait for Gradle to sync (Android SDK 35, JDK 17).
+3. Click **Run** or choose **Build → Build APK(s)**.
 
-### Setup
+### Web / PWA Client
 ```bash
 npm install
 npm run dev
 ```
-
-Open `http://localhost:3000` in your browser. To create a production build:
-
-```bash
-npm run build
-```
-
-> **Note on HTTPS & Local Servers:** When using the **Web client** from an `https://` host, browsers block plain `http://192.168.x.x` requests due to mixed-content rules. Use an `https://` reverse proxy (Caddy, Nginx Proxy Manager, Tailscale Serve, or Cloudflare Tunnel) for remote web access—or install the **native Android APK**, which supports local `http://` LAN servers directly.
-
----
-
-## Project Structure
-
-```text
-.
-├── android-app/                      # Native Android Studio project (Kotlin + Jetpack Compose + Media3)
-│   └── app/src/main/java/com/reelfin/android/
-│       ├── data/                     # Jellyfin REST API, models, encrypted SessionManager
-│       └── ui/                       # Compose screens, dark cinema theme, ExoPlayer cinema player
-├── .github/workflows/
-│   └── build-android-apk.yml         # Automated GitHub Actions APK build pipeline
-├── public/                           # PWA manifest icons & SVG brand mark
-└── src/                              # React + Vite + TypeScript Web / PWA client
-```
+Open `http://localhost:3000` in your browser, or run `npm run build` for a production build.
 
 ---
 

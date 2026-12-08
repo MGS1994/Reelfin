@@ -1,6 +1,7 @@
 package com.reelfin.android.data
 
 import android.net.Uri
+import com.reelfin.android.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -162,7 +163,7 @@ object JellyfinClient {
 
     fun authHeader(deviceId: String, token: String? = null): String {
         return buildString {
-            append("""MediaBrowser Client="ReelFin Android", Device="Android", DeviceId="$deviceId", Version="0.1.0"""")
+            append("""MediaBrowser Client="ReelFin Android", Device="Android", DeviceId="$deviceId", Version="${BuildConfig.VERSION_NAME}"""")
             if (!token.isNullOrBlank()) {
                 append(""", Token="$token"""")
             }

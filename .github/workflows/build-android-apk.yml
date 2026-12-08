@@ -1,22 +1,54 @@
-name: Build ReelFin Android APK
+name: Build & Release ReelFin Android APK
 
 on:
   push:
-    paths:
-      - 'android-app/**'
-  release:
-    types: [published]
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      bump_type:
+        description: 'Version bump type (auto uses 0.2.0 baseline or increments patch)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
 jobs:
-  build-apk:
+  build-and-release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!contains(github.event.head_commit.message, '[skip ci]') && github.actor != 'github-actions[bot]')
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repository
+      - name: Checkout repository with full history and tags
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Resolve next version, release notes, and README updates
+        id: release
+        env:
+          BUMP_TYPE: ${{ inputs.bump_type || 'auto' }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node .github/scripts/update-release-docs.mjs
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -29,29 +61,70 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build Debug APK
+      - name: Build Versioned Android APK
         working-directory: android-app
-        run: gradle assembleDebug --no-daemon
-
-      - name: Prepare Versioned APK
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          if [[ -n "$RELEASE_TAG" ]]; then
-            cp android-app/app/build/outputs/apk/debug/app-debug.apk "ReelFin-${RELEASE_TAG}.apk"
-          else
-            cp android-app/app/build/outputs/apk/debug/app-debug.apk "ReelFin-debug.apk"
-          fi
+          NEXT_VERSION: ${{ steps.release.outputs.version }}
+          VERSION_CODE: ${{ steps.release.outputs.version_code }}
+        run: >-
+          gradle assembleDebug --no-daemon
+          -PreelfinVersionName="$NEXT_VERSION"
+          -PreelfinVersionCode="$VERSION_CODE"
 
-      - name: Upload ReelFin APK Artifact
+      - name: Prepare Versioned APK File
+        env:
+          APK_NAME: ${{ steps.release.outputs.apk_name }}
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+
+      - name: Upload Backup APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ReelFin-Android-APK
-          path: ReelFin-*.apk
+          path: ${{ steps.release.outputs.apk_name }}
 
-      - name: Attach APK to GitHub Release
-        if: github.event_name == 'release'
+      - name: Commit updated README, Changelog, and version metadata
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md CHANGELOG.md package.json src/services/jellyfinApi.ts
+          if ! git diff --cached --quiet; then
+            git commit -m "docs(release): update README & release notes for ${RELEASE_TAG} [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+          if ! git rev-parse "$RELEASE_TAG" >/dev/null 2>&1; then
+            git tag -a "$RELEASE_TAG" -m "Release ${RELEASE_TAG}"
+            git push origin "$RELEASE_TAG"
+          fi
+
+      - name: Publish Live GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.release.tag_name }}
-          files: ReelFin-*.apk
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: ReelFin ${{ steps.release.outputs.tag }}
+          body_path: release-notes.md
+          files: ${{ steps.release.outputs.apk_name }}
+          draft: false
+          prerelease: false
+          make_latest: true
+
+      - name: Sync GitHub Repository About Description (Optional)
+        env:
+          ADMIN_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          REPO_SLUG: ${{ github.repository }}
+          REPO_DESC: ${{ steps.release.outputs.repo_description }}
+        run: |
+          if [[ -z "$ADMIN_TOKEN" ]]; then
+            echo "Skipping GitHub About sidebar sync (add optional REPO_ADMIN_TOKEN secret to enable)."
+            exit 0
+          fi
+          PAYLOAD=$(node -e 'process.stdout.write(JSON.stringify({ description: process.env.REPO_DESC }))')
+          curl -fsSL -X PATCH \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${REPO_SLUG}" \
+            -d "$PAYLOAD" >/dev/null
+          echo "Synced GitHub repository description to: ${REPO_DESC}"
