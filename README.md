@@ -25,12 +25,13 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Latest Release Notes
 
 <!-- AUTO_RELEASE_NOTES_START -->
-### v0.3.0
-- Added three-option first-launch setup (**Jellyfin Server**, **SMB Network Shares**, or **Both**) with in-app mode switching and unified library filtering.
-- Added Nova-style native **SMB2/SMB3** player & scraper with local Wi-Fi LAN discovery, raw folder browsing, local `.nfo`/artwork + **TMDB** scraping, **Fix Match**, auto-loaded `.srt`/`.ass`/`.vtt` subtitles, and local resume/watched tracking.
-- Updated automated GitHub Release publishing to auto-increment minor versions (`v0.3.0` → `v0.4.0` → `v0.5.0`...) on every push to `main`.
+### v0.3.0 (2026-12-08)
+- docs: update README and release documentation for SMB support (`99cf3e8`)
+- fix(android): resolve smbj java bytecode compatibility issues (`f92b03f`)
+- fix(android): enable core library desugaring and update SMBJ dependencies (`9af61d3`)
+- feat(core): bump version to 0.3.0 and add SMB network share support (`251aff2`)
 
-_See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_Latest update: docs: update README and release documentation for SMB support. See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---

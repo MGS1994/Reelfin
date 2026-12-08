@@ -2,6 +2,13 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.3.0 (2026-12-08)
+
+- docs: update README and release documentation for SMB support (`99cf3e8`)
+- fix(android): resolve smbj java bytecode compatibility issues (`f92b03f`)
+- fix(android): enable core library desugaring and update SMBJ dependencies (`9af61d3`)
+- feat(core): bump version to 0.3.0 and add SMB network share support (`251aff2`)
+
 ## v0.2.0 (2026-12-08)
 
 - feat(release): bump version to 0.2.0 and automate release workflow (`8fe3510`)
