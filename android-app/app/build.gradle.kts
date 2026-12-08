@@ -63,8 +63,8 @@ android {
 }
 
 configurations.all {
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk18on")
     exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
-    exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
 }
 
 dependencies {
@@ -100,9 +100,12 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Native SMB2/SMB3 Network Share Streaming (smbj 0.15.0 bundles bcprov-jdk18on)
-    implementation("com.hierynomus:smbj:0.15.0")
-    implementation("org.slf4j:slf4j-nop:2.0.17")
+    // Native SMB2/SMB3 Network Share Streaming (pure Java 8 bcprov-jdk15to18 for Android D8 compatibility)
+    implementation("com.hierynomus:smbj:0.14.0") {
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk18on")
+    }
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.78.1")
+    implementation("org.slf4j:slf4j-nop:2.0.9")
 
     // High-performance image loading & disk/memory caching
     implementation("io.coil-kt:coil-compose:2.7.0")

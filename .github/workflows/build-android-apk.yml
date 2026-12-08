@@ -66,10 +66,16 @@ jobs:
         env:
           NEXT_VERSION: ${{ steps.release.outputs.version }}
           VERSION_CODE: ${{ steps.release.outputs.version_code }}
-        run: >-
-          gradle assembleDebug --no-daemon --stacktrace
-          -PreelfinVersionName="$NEXT_VERSION"
-          -PreelfinVersionCode="$VERSION_CODE"
+        run: |
+          set -o pipefail
+          if ! gradle assembleDebug --no-daemon --stacktrace \
+            -PreelfinVersionName="$NEXT_VERSION" \
+            -PreelfinVersionCode="$VERSION_CODE" 2>&1 | tee gradle-build.log; then
+            grep -E "^e: |FAILURE:|> Task .* FAILED|Caused by:|Unsupported class file|error:" gradle-build.log | head -n 15 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Prepare Versioned APK File
         env:
