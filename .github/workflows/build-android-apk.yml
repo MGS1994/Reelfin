@@ -4,7 +4,12 @@ on:
   push:
     paths:
       - 'android-app/**'
+  release:
+    types: [published]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -28,8 +33,25 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload ReelFin APK
+      - name: Prepare Versioned APK
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            cp android-app/app/build/outputs/apk/debug/app-debug.apk "ReelFin-${RELEASE_TAG}.apk"
+          else
+            cp android-app/app/build/outputs/apk/debug/app-debug.apk "ReelFin-debug.apk"
+          fi
+
+      - name: Upload ReelFin APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ReelFin-Android-APK
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          path: ReelFin-*.apk
+
+      - name: Attach APK to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: ReelFin-*.apk
