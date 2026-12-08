@@ -12,8 +12,8 @@ android {
         applicationId = "com.reelfin.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -57,10 +57,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Media3 ExoPlayer (Direct Play + HLS Adaptive Transcoding)
+    // Encrypted persistent session storage
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // Media3 ExoPlayer (Direct Play + HLS Adaptive Transcoding + Subtitles)
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-common:1.5.1")
 
     // Jellyfin Networking + JSON
     implementation("com.squareup.retrofit2:retrofit:2.11.0")

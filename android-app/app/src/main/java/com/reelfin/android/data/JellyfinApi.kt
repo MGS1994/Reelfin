@@ -46,9 +46,17 @@ interface JellyfinService {
     suspend fun getResumeItems(
         @Header("Authorization") authHeader: String,
         @Path("userId") userId: String,
-        @Query("Limit") limit: Int = 12,
+        @Query("Limit") limit: Int = 15,
         @Query("MediaTypes") mediaTypes: String = "Video",
-        @Query("Fields") fields: String = "Overview,Genres,MediaSources"
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters"
+    ): ItemsResponse
+
+    @GET("Shows/NextUp")
+    suspend fun getNextUpItems(
+        @Header("Authorization") authHeader: String,
+        @Query("UserId") userId: String,
+        @Query("Limit") limit: Int = 15,
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters"
     ): ItemsResponse
 
     @GET("Users/{userId}/Items")
@@ -60,8 +68,23 @@ interface JellyfinService {
         @Query("SortBy") sortBy: String = "DateCreated",
         @Query("SortOrder") sortOrder: String = "Descending",
         @Query("SearchTerm") searchTerm: String? = null,
-        @Query("Limit") limit: Int = 60,
-        @Query("Fields") fields: String = "Overview,Genres,MediaSources"
+        @Query("Limit") limit: Int = 100,
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines"
+    ): ItemsResponse
+
+    @GET("Users/{userId}/Items/{itemId}")
+    suspend fun getItemDetail(
+        @Header("Authorization") authHeader: String,
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String,
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines"
+    ): JellyfinItem
+
+    @GET("Shows/{seriesId}/Seasons")
+    suspend fun getSeriesSeasons(
+        @Header("Authorization") authHeader: String,
+        @Path("seriesId") seriesId: String,
+        @Query("UserId") userId: String
     ): ItemsResponse
 
     @GET("Shows/{seriesId}/Episodes")
@@ -69,7 +92,8 @@ interface JellyfinService {
         @Header("Authorization") authHeader: String,
         @Path("seriesId") seriesId: String,
         @Query("UserId") userId: String,
-        @Query("Fields") fields: String = "Overview,MediaSources"
+        @Query("SeasonId") seasonId: String? = null,
+        @Query("Fields") fields: String = "Overview,MediaSources,Chapters"
     ): ItemsResponse
 
     @POST("Users/{userId}/FavoriteItems/{itemId}")
@@ -81,6 +105,20 @@ interface JellyfinService {
 
     @DELETE("Users/{userId}/FavoriteItems/{itemId}")
     suspend fun removeFavorite(
+        @Header("Authorization") authHeader: String,
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String
+    )
+
+    @POST("Users/{userId}/PlayedItems/{itemId}")
+    suspend fun markPlayed(
+        @Header("Authorization") authHeader: String,
+        @Path("userId") userId: String,
+        @Path("itemId") itemId: String
+    )
+
+    @DELETE("Users/{userId}/PlayedItems/{itemId}")
+    suspend fun markUnplayed(
         @Header("Authorization") authHeader: String,
         @Path("userId") userId: String,
         @Path("itemId") itemId: String
@@ -108,10 +146,12 @@ interface JellyfinService {
 object JellyfinClient {
     fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
             trimmed
         } else {
-            "https://$trimmed"
+            "http://$trimmed"
         }
         val uri = Uri.parse(withScheme)
         require(uri.scheme == "http" || uri.scheme == "https") {
@@ -121,20 +161,19 @@ object JellyfinClient {
     }
 
     fun authHeader(deviceId: String, token: String? = null): String {
-        val base = buildString {
-            append("""MediaBrowser Client="ReelFin Android", Device="Android", DeviceId="$deviceId", Version="1.0.0"""")
+        return buildString {
+            append("""MediaBrowser Client="ReelFin Android", Device="Android", DeviceId="$deviceId", Version="1.1.0"""")
             if (!token.isNullOrBlank()) {
                 append(""", Token="$token"""")
             }
         }
-        return base
     }
 
     fun createService(serverUrl: String): JellyfinService {
         val normalized = normalizeUrl(serverUrl) + "/"
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .build()
 
         return Retrofit.Builder()
@@ -152,21 +191,41 @@ object JellyfinClient {
 
     fun backdropUrl(session: ServerSession, item: JellyfinItem): String {
         val encodedToken = Uri.encode(session.accessToken)
-        return if (!item.backdropImageTags.isNullOrEmpty()) {
-            "${session.serverUrl}/Items/${item.id}/Images/Backdrop/0?fillWidth=1280&quality=88&api_key=$encodedToken"
-        } else {
-            posterUrl(session, item)
+        return when {
+            !item.backdropImageTags.isNullOrEmpty() ->
+                "${session.serverUrl}/Items/${item.id}/Images/Backdrop/0?fillWidth=1280&quality=88&api_key=$encodedToken"
+            !item.parentBackdropItemId.isNullOrBlank() && !item.parentBackdropImageTags.isNullOrEmpty() ->
+                "${session.serverUrl}/Items/${item.parentBackdropItemId}/Images/Backdrop/0?fillWidth=1280&quality=88&api_key=$encodedToken"
+            else -> posterUrl(session, item)
         }
     }
 
-    fun directStreamUrl(session: ServerSession, itemId: String): String {
+    fun directStreamUrl(session: ServerSession, item: JellyfinItem): String {
+        val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
-        return "${session.serverUrl}/Videos/$itemId/stream?static=true&api_key=$encodedToken"
+        return "${session.serverUrl}/Videos/${item.id}/stream?static=true&MediaSourceId=$sourceId&api_key=$encodedToken"
     }
 
-    fun hlsStreamUrl(session: ServerSession, itemId: String): String {
+    fun hlsStreamUrl(
+        session: ServerSession,
+        item: JellyfinItem,
+        maxBitrate: Int = 12_000_000,
+        audioStreamIndex: Int? = null
+    ): String {
+        val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         val encodedDevice = Uri.encode(session.deviceId)
-        return "${session.serverUrl}/Videos/$itemId/master.m3u8?VideoCodec=h264&AudioCodec=aac&MaxStreamingBitrate=12000000&DeviceId=$encodedDevice&api_key=$encodedToken"
+        val audioParam = if (audioStreamIndex != null) "&AudioStreamIndex=$audioStreamIndex" else ""
+        return "${session.serverUrl}/Videos/${item.id}/master.m3u8?MediaSourceId=$sourceId&VideoCodec=h264&AudioCodec=aac&MaxStreamingBitrate=$maxBitrate&DeviceId=$encodedDevice$audioParam&api_key=$encodedToken"
+    }
+
+    fun subtitleVttUrl(
+        session: ServerSession,
+        item: JellyfinItem,
+        subtitleIndex: Int
+    ): String {
+        val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
+        val encodedToken = Uri.encode(session.accessToken)
+        return "${session.serverUrl}/Videos/${item.id}/$sourceId/Subtitles/$subtitleIndex/Stream.vtt?api_key=$encodedToken"
     }
 }
