@@ -2,6 +2,16 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.2.0 (2026-12-08)
+
+- feat(release): bump version to 0.2.0 and automate release workflow (`8fe3510`)
+- feat(player): upgrade HLS streaming capabilities and UI theme (`34e9e4d`)
+- ci(android): add automated APK release workflow (`95f6b61`)
+- chore: bump version to 0.1.0 across platforms and add README (`c580d82`)
+- feat: enhance player capabilities and update app metadata (`8bc25a7`)
+- feat(core): initialize ReelFin cinema streaming client (`1854233`)
+- Initial commit (`9381a15`)
+
 ## v0.1.0
 
 - Initial ReelFin Android and Web/PWA release with Jellyfin authentication, Quick Connect, encrypted persistent sessions, library shelves, and HLS/Direct Play video playback.

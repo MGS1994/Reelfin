@@ -20,12 +20,16 @@ A modern, fluid **Jellyfin** cinema streaming client (**v0.2.0**) available as b
 ## Latest Release Notes
 
 <!-- AUTO_RELEASE_NOTES_START -->
-### v0.2.0
-- Redesigned Android app with edge-to-edge fluid transitions, floating frosted-glass navigation dock, swipeable full-bleed hero carousel, shimmer skeletons, and tactile spring touch feedback.
-- Upgraded player to Media3 ExoPlayer 1.6.1 + Jellyfin FFmpeg all-codec decoder (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1) with instant embedded audio/subtitle switching and frosted slide-in settings drawer.
-- Added fully automated GitHub Release publishing with auto-incremented versions, commit release notes, and README synchronization on every push to `main`.
+### v0.2.0 (2026-12-08)
+- feat(release): bump version to 0.2.0 and automate release workflow (`8fe3510`)
+- feat(player): upgrade HLS streaming capabilities and UI theme (`34e9e4d`)
+- ci(android): add automated APK release workflow (`95f6b61`)
+- chore: bump version to 0.1.0 across platforms and add README (`c580d82`)
+- feat: enhance player capabilities and update app metadata (`8bc25a7`)
+- feat(core): initialize ReelFin cinema streaming client (`1854233`)
+- Initial commit (`9381a15`)
 
-_See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_Latest update: feat(release): bump version to 0.2.0 and automate release workflow. See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---
