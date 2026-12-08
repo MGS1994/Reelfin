@@ -67,7 +67,7 @@ jobs:
           NEXT_VERSION: ${{ steps.release.outputs.version }}
           VERSION_CODE: ${{ steps.release.outputs.version_code }}
         run: >-
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --stacktrace
           -PreelfinVersionName="$NEXT_VERSION"
           -PreelfinVersionCode="$VERSION_CODE"
 

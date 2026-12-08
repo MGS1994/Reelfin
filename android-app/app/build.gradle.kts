@@ -36,6 +36,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -51,12 +52,24 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
-            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            excludes += "/META-INF/versions/**"
+            excludes += "/META-INF/BCKEY.*"
+            excludes += "/META-INF/BC1024KE.*"
+            excludes += "/META-INF/BC2048KE.*"
+            excludes += "/META-INF/LICENSE*"
+            excludes += "/META-INF/NOTICE*"
         }
     }
 }
 
+configurations.all {
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+}
+
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.15.0")
@@ -87,10 +100,9 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Native SMB2/SMB3 Network Share Streaming (Nova-style NAS/PC playback)
+    // Native SMB2/SMB3 Network Share Streaming (smbj 0.15.0 bundles bcprov-jdk18on)
     implementation("com.hierynomus:smbj:0.15.0")
-    implementation("org.bouncycastle:bcprov-jdk15to18:1.78.1")
-    implementation("org.slf4j:slf4j-nop:2.0.16")
+    implementation("org.slf4j:slf4j-nop:2.0.17")
 
     // High-performance image loading & disk/memory caching
     implementation("io.coil-kt:coil-compose:2.7.0")
