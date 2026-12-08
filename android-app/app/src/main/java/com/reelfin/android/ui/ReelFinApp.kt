@@ -2,6 +2,7 @@ package com.reelfin.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +72,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -158,7 +161,6 @@ fun ReelFinApp() {
     var session by remember { mutableStateOf(sessionManager.loadSession()) }
     var smbShares by remember { mutableStateOf(sessionManager.loadSmbShares()) }
     var indexedFolders by remember { mutableStateOf(smbDb.getIndexedFolders()) }
-    var tmdbApiKey by remember { mutableStateOf(sessionManager.getTmdbApiKey()) }
     var smbSetupDismissed by remember { mutableStateOf(smbShares.isNotEmpty()) }
     var jellyfinSetupSkipped by remember { mutableStateOf(false) }
 
@@ -175,6 +177,7 @@ fun ReelFinApp() {
     var searchQuery by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var scrapeProgress by remember { mutableStateOf(SmbScrapeProgress()) }
+    var hasAutoBackfilled by remember { mutableStateOf(false) }
 
     val activeSession = session
     val activeMode = sourceMode
@@ -192,7 +195,6 @@ fun ReelFinApp() {
                 context = context,
                 share = share,
                 folder = folder,
-                tmdbApiKey = tmdbApiKey,
                 db = smbDb,
                 onProgress = { prog -> scrapeProgress = prog }
             )
@@ -204,21 +206,42 @@ fun ReelFinApp() {
     fun triggerRescanAllSmb() {
         val currentShares = smbShares.associateBy { it.id }
         val folders = smbDb.getIndexedFolders()
-        if (folders.isEmpty()) return
         scope.launch {
-            for (folder in folders) {
-                val share = currentShares[folder.shareId] ?: continue
-                SmbLibraryScraper.scrapeIndexedFolder(
-                    context = context,
-                    share = share,
-                    folder = folder,
-                    tmdbApiKey = tmdbApiKey,
+            if (folders.isNotEmpty()) {
+                for (folder in folders) {
+                    val share = currentShares[folder.shareId] ?: continue
+                    SmbLibraryScraper.scrapeIndexedFolder(
+                        context = context,
+                        share = share,
+                        folder = folder,
+                        db = smbDb,
+                        onProgress = { prog -> scrapeProgress = prog }
+                    )
+                }
+                indexedFolders = smbDb.getIndexedFolders()
+            } else {
+                SmbLibraryScraper.backfillMissingMetadata(
                     db = smbDb,
                     onProgress = { prog -> scrapeProgress = prog }
                 )
             }
-            indexedFolders = smbDb.getIndexedFolders()
             refreshTrigger++
+        }
+    }
+
+    // Automatically backfill missing posters & details on launch for any previously indexed SMB titles
+    LaunchedEffect(activeMode) {
+        val mode = activeMode ?: return@LaunchedEffect
+        val wantsSmb = mode == AppSourceMode.SMB || mode == AppSourceMode.BOTH
+        if (wantsSmb && !hasAutoBackfilled) {
+            hasAutoBackfilled = true
+            val updated = SmbLibraryScraper.backfillMissingMetadata(
+                db = smbDb,
+                onProgress = { prog -> scrapeProgress = prog }
+            )
+            if (updated > 0) {
+                refreshTrigger++
+            }
         }
     }
 
@@ -373,7 +396,6 @@ fun ReelFinApp() {
             is AppRoute.SmbSetup -> SmbFoldersAndManagerScreen(
                 shares = smbShares,
                 indexedFolders = indexedFolders,
-                tmdbApiKey = tmdbApiKey,
                 scrapeProgress = scrapeProgress,
                 smbDb = smbDb,
                 isSetupFlow = true,
@@ -394,10 +416,6 @@ fun ReelFinApp() {
                     indexedFolders = smbDb.getIndexedFolders()
                 },
                 onRescanAll = { triggerRescanAllSmb() },
-                onSaveTmdbKey = { key ->
-                    sessionManager.saveTmdbApiKey(key)
-                    tmdbApiKey = key.trim()
-                },
                 onPlayRawVideo = { video -> startPlayback(video) },
                 onFinishSetup = {
                     smbSetupDismissed = true
@@ -438,7 +456,6 @@ fun ReelFinApp() {
                 DetailScreen(
                     jellyfinSession = route.session,
                     smbDb = smbDb,
-                    tmdbApiKey = tmdbApiKey,
                     initialItem = route.item,
                     onBack = {
                         selectedItem = null
@@ -530,7 +547,7 @@ fun ReelFinApp() {
                                     onOpenFolders = { activeTab = NavTab.Folders },
                                     onRefresh = {
                                         refreshTrigger++
-                                        if (hasSmb && indexedFolders.isNotEmpty() && !scrapeProgress.isRunning) {
+                                        if (hasSmb && !scrapeProgress.isRunning) {
                                             triggerRescanAllSmb()
                                         }
                                     },
@@ -540,7 +557,6 @@ fun ReelFinApp() {
                                 NavTab.Folders -> SmbFoldersAndManagerScreen(
                                     shares = smbShares,
                                     indexedFolders = indexedFolders,
-                                    tmdbApiKey = tmdbApiKey,
                                     scrapeProgress = scrapeProgress,
                                     smbDb = smbDb,
                                     isSetupFlow = false,
@@ -561,10 +577,6 @@ fun ReelFinApp() {
                                         indexedFolders = smbDb.getIndexedFolders()
                                     },
                                     onRescanAll = { triggerRescanAllSmb() },
-                                    onSaveTmdbKey = { key ->
-                                        sessionManager.saveTmdbApiKey(key)
-                                        tmdbApiKey = key.trim()
-                                    },
                                     onPlayRawVideo = { video -> startPlayback(video) }
                                 )
 
@@ -804,6 +816,20 @@ private fun HomeScreen(
     val series = remember(libraryItems) { libraryItems.filter { it.type == "Series" } }
     val favorites = remember(libraryItems) { libraryItems.filter { it.isFavorite } }
 
+    val listState = rememberLazyListState()
+    val isHeaderSolid by remember(featured.size) {
+        derivedStateOf {
+            featured.isEmpty() ||
+                listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > 140
+        }
+    }
+    val headerBg by animateColorAsState(
+        targetValue = if (isHeaderSolid) ObsidianBg.copy(alpha = 0.94f) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "homeHeaderBg"
+    )
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (libraryItems.isEmpty() && resumeItems.isEmpty() && hasSmb) {
             // Empty state for SMB mode when shares haven't been indexed yet
@@ -833,6 +859,7 @@ private fun HomeScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 112.dp)
             ) {
@@ -845,7 +872,7 @@ private fun HomeScreen(
                         )
                     }
                 } else {
-                    item { Spacer(Modifier.statusBarsPadding().height(64.dp)) }
+                    item { Spacer(Modifier.statusBarsPadding().height(72.dp)) }
                 }
 
                 // Clean segmented source switcher in Both mode
@@ -981,33 +1008,47 @@ private fun HomeScreen(
             }
         }
 
-        // Floating Minimal Top Header over transparent status bar
-        Row(
+        // Scroll-aware Top Header: transparent over Hero, frosted dark bar when scrolled
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(headerBg)
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "ReelFin",
-                color = TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassIconButton(
-                    icon = Icons.Default.Refresh,
-                    contentDescription = "Refresh",
-                    onClick = onRefresh
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ReelFin",
+                    color = TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp
                 )
-                GlassIconButton(
-                    icon = Icons.Default.AccountCircle,
-                    contentDescription = "Sources and account",
-                    tint = CinemaAmber,
-                    onClick = onOpenAccount
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassIconButton(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = "Refresh",
+                        onClick = onRefresh
+                    )
+                    GlassIconButton(
+                        icon = Icons.Default.AccountCircle,
+                        contentDescription = "Sources and account",
+                        tint = CinemaAmber,
+                        onClick = onOpenAccount
+                    )
+                }
+            }
+            if (isHeaderSolid) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(HairlineBorder)
                 )
             }
         }
@@ -1464,7 +1505,6 @@ private fun ModernPosterCard(
 private fun DetailScreen(
     jellyfinSession: ServerSession?,
     smbDb: SmbCatalogDatabase,
-    tmdbApiKey: String,
     initialItem: UnifiedMediaItem,
     onBack: () -> Unit,
     onPlay: (UnifiedMediaItem, UnifiedMediaItem?) -> Unit,
@@ -1700,7 +1740,7 @@ private fun DetailScreen(
                         }
                     }
 
-                    // Nova-style manual TMDB "Fix Match" action for SMB items
+                    // Nova-style manual key-free "Fix Match" action for SMB items
                     if (isSmb) {
                         Spacer(Modifier.height(10.dp))
                         Surface(
@@ -1718,7 +1758,7 @@ private fun DetailScreen(
                             ) {
                                 Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Fix Match (TMDB Scraper)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Fix Match", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1886,13 +1926,11 @@ private fun DetailScreen(
         FixMatchDialog(
             initialQuery = item.name,
             isTv = item.type == "Series",
-            tmdbApiKey = tmdbApiKey,
             onDismiss = { showFixMatch = false },
             onSelectCandidate = { candidate ->
                 showFixMatch = false
                 scope.launch {
-                    SmbLibraryScraper.applyManualTmdbMatch(
-                        tmdbApiKey = tmdbApiKey,
+                    SmbLibraryScraper.applyManualMatch(
                         candidate = candidate,
                         isTv = item.type == "Series",
                         targetRecord = item.smbRecord,

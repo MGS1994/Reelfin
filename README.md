@@ -36,12 +36,12 @@ _Latest update: docs: update README and release documentation for SMB support. S
 
 ---
 
-## Quick-Start Guide (Jellyfin, SMB & TMDB)
+## Quick-Start Guide (Jellyfin & SMB)
 
 ### 1. Choose Your Source Mode
 On first launch, choose how you want to stream in ReelFin:
 - **Jellyfin Server** — Stream from your self-hosted Jellyfin server with watch sync.
-- **SMB Network Shares** — Stream directly from Windows PCs, NAS boxes, or Samba shares with Nova-style poster scraping and raw folder browsing.
+- **SMB Network Shares** — Stream directly from Windows PCs, NAS boxes, or Samba shares with Nova-style zero-key poster scraping and raw folder browsing.
 - **Both (Jellyfin + SMB)** — Combine both libraries into one unified cinema home screen with quick `All / Jellyfin / SMB` filtering.
 
 You can switch modes or add/remove sources anytime from the top-right **Account / Sources** icon.
@@ -50,16 +50,13 @@ You can switch modes or add/remove sources anytime from the top-right **Account 
 1. Enter your local LAN URL (e.g. `http://192.168.1.10:8096`) or remote `https://` address.
 2. Sign in with your username/password or switch to **Quick Connect** to approve from another logged-in Jellyfin device.
 
-### 3. Connect SMB Shares & Scrape Your Library (Nova-Style)
+### 3. Connect SMB Shares & Auto-Scrape Your Library (Zero API Keys Required)
 1. Open the **Folders** tab (or complete the SMB setup screen on first launch).
 2. Tap **Scan LAN** to auto-discover Windows PCs and NAS devices on your Wi-Fi, or tap **+** to enter a host/IP, share name (e.g. `Movies` or `Media`), and login (or enable **Guest / Anonymous**).
 3. Tap a connected share to browse folders and play any video directly—adjacent `.srt`, `.ass`, `.ssa`, and `.vtt` subtitles (including `Subs/` subfolders) load automatically.
-4. To populate the scraped **Movies** and **Series** shelves with posters and episode tracking, open a folder and tap **Index & Scrape This Folder** (`Auto-Detect`, `Movies Only`, or `TV Shows Only`).
-
-### 4. Enable Optional Free TMDB Scraping
-- Local `.nfo` metadata files and folder artwork (`poster.jpg`, `folder.jpg`, `fanart.jpg`) work automatically with zero setup.
-- For automatic online posters, backdrops, ratings, cast, and episode titles, create a free **TMDB v3 API key** at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api), tap the **Key** icon in the **Folders** tab, paste your key, and tap **Rescan All**.
-- If any movie or TV show matches the wrong title, open its detail screen and tap **Fix Match (TMDB Scraper)** to pick the exact match.
+4. To populate the **Movies** and **Series** shelves with HD posters, backdrops, cast, ratings, and episode thumbnails, open a folder and tap **Index & Scrape This Folder** (`Auto-Detect`, `Movies Only`, or `TV Shows Only`).
+5. **No API keys needed** — ReelFin automatically fetches posters, backdrops, overviews, cast, and episode details using free public catalogs (**Cinemeta**, **TVMaze**, **IMDb Suggest**, and **Wikipedia**), with automatic local `.nfo` and folder artwork (`poster.jpg`, `folder.jpg`, `fanart.jpg`) fallback. Already-indexed items missing posters refresh automatically on app launch.
+6. If any movie or TV show matches the wrong title, open its detail screen and tap **Fix Match** to search and select the exact match with poster previews.
 
 ---
 
@@ -67,9 +64,9 @@ You can switch modes or add/remove sources anytime from the top-right **Account 
 
 ### Native Android App (`android-app/`)
 - **Dual-Source Setup (Jellyfin, SMB, or Both)** — First-launch 3-option mode picker to use **Jellyfin**, **Nova-style SMB2/SMB3 Network Shares**, or **Both** unified in one library (switchable anytime in Settings).
-- **Nova-Style SMB2/SMB3 Player & Scraper** — Automatic local Wi-Fi network scan (NSD + LAN port-445) & manual share setup, raw folder browser, recursive folder indexing with local `.nfo`/artwork fallback + **TMDB** online poster/cast/episode scraping, manual **Fix Match**, auto-loaded `.srt`/`.ass`/`.ssa`/`.vtt` subtitles from SMB folders, and local SQLite resume/watched tracking.
+- **Nova-Style SMB2/SMB3 Player & Zero-Key Scraper** — Automatic local Wi-Fi network scan (NSD + LAN port-445) & manual share setup, raw folder browser, recursive folder indexing with automatic zero-API-key online poster/backdrop/cast/episode scraping (**Cinemeta**, **TVMaze**, **IMDb Suggest**, **Wikipedia**) + local `.nfo`/artwork fallback, automatic launch backfill for missing posters, key-free **Fix Match**, auto-loaded `.srt`/`.ass`/`.ssa`/`.vtt` subtitles from SMB folders, and local SQLite resume/watched tracking.
 - **Modern Fluid Cinema UI** — True edge-to-edge transparent system bars, swipeable full-bleed hero carousel, floating translucent glass bottom dock, spring press physics, shimmer loading skeletons, and 150 MB Coil disk/memory artwork cache.
-- **Persistent Encrypted Login & Credentials** — Jellyfin tokens, SMB passwords, and optional TMDB API keys stay securely stored across restarts via `EncryptedSharedPreferences`.
+- **Persistent Encrypted Login & Credentials** — Jellyfin tokens and SMB passwords stay securely stored across restarts via `EncryptedSharedPreferences`.
 - **All-Codec Cinema Player (Media3 ExoPlayer + Jellyfin FFmpeg)**
   - Hardware acceleration + bundled FFmpeg decoder fallback for AC3, E-AC3, DTS, TrueHD, FLAC, Opus, Vorbis, HEVC, VP9, and AV1
   - Direct seekable SMB2/SMB3 streaming (512 KB read-ahead buffer) and Jellyfin Direct Play + automatic HLS transcode fallback
@@ -115,5 +112,5 @@ Open `http://localhost:3000` in your browser, or run `npm run build` for a produ
 ## Privacy & Security
 
 - **Direct Local & Server Connections**: ReelFin communicates **directly** with your Jellyfin server and local LAN SMB shares—no third-party proxy, cloud relay, or telemetry servers are used.
-- **Encrypted On-Device Credentials**: On Android, Jellyfin session tokens, SMB share passwords, and optional TMDB API keys are stored locally using `EncryptedSharedPreferences`. On the web client, session tokens remain in browser memory for the active tab.
-- **Local SMB Catalog & Optional TMDB Lookups**: Scraped SMB metadata, cached folder artwork, and SMB resume/watched progress are stored solely in an on-device SQLite database. Online metadata requests to `api.themoviedb.org` occur only if you choose to add a TMDB API key.
+- **Encrypted On-Device Credentials**: On Android, Jellyfin session tokens and SMB share passwords are stored locally using `EncryptedSharedPreferences`. On the web client, session tokens remain in browser memory for the active tab.
+- **Local SMB Catalog & Zero-Key Public Metadata Lookups**: Scraped SMB metadata, cached folder artwork, and SMB resume/watched progress are stored solely in an on-device SQLite database. For SMB titles without local `.nfo`/poster files, ReelFin queries public read-only catalog endpoints (Cinemeta, TVMaze, IMDb Suggest, and Wikipedia) using only the parsed movie or series title—no API keys or accounts required.

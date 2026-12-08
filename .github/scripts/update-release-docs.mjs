@@ -145,14 +145,14 @@ const repoDescription = `ReelFin ${tagName} — Modern Jellyfin & Nova-style SMB
 const releaseNotesLines = [
   `## ReelFin ${tagName}`,
   '',
-  `A modern, fluid **Jellyfin** & **Nova-style SMB2/SMB3** cinema streaming client for Android & Web featuring hardware + FFmpeg all-codec playback (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1), TMDB + local NFO scraping, auto-loaded SMB subtitles, and persistent encrypted credentials.`,
+  `A modern, fluid **Jellyfin** & **Nova-style SMB2/SMB3** cinema streaming client for Android & Web featuring hardware + FFmpeg all-codec playback (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1), automatic zero-key poster/metadata scraping + local NFO fallback, auto-loaded SMB subtitles, and persistent encrypted credentials.`,
   '',
   `### What's Changed`,
   ...bulletLines,
   '',
   `### Android APK Download & Upgrade`,
   `- Download **\`${apkName}\`** from the **Assets** section below.`,
-  `- Tap the APK on your Android device to install or upgrade directly over your existing ReelFin install (your saved Jellyfin login, SMB shares, TMDB key, and watch progress stay intact).`,
+  `- Tap the APK on your Android device to install or upgrade directly over your existing ReelFin install (your saved Jellyfin login, SMB shares, and watch progress stay intact).`,
 ];
 
 if (latestTag) {

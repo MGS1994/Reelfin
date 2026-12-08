@@ -148,14 +148,6 @@ class SessionManager(context: Context) {
         return updated
     }
 
-    // --- Encrypted TMDB API Key for Nova-style SMB scraping ---
-
-    fun getTmdbApiKey(): String = prefs.getString(KEY_TMDB_API_KEY, "")?.trim() ?: ""
-
-    fun saveTmdbApiKey(apiKey: String) {
-        prefs.edit().putString(KEY_TMDB_API_KEY, apiKey.trim()).apply()
-    }
-
     companion object {
         private const val KEY_SOURCE_MODE = "app_source_mode"
         private const val KEY_SERVER_URL = "server_url"
@@ -167,6 +159,5 @@ class SessionManager(context: Context) {
         private const val KEY_LAST_URL = "last_url"
         private const val KEY_LAST_USER = "last_user"
         private const val KEY_SMB_SHARES = "smb_shares_json"
-        private const val KEY_TMDB_API_KEY = "tmdb_api_key"
     }
 }

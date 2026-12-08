@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
@@ -78,13 +77,13 @@ import com.reelfin.android.data.UnifiedMediaItem
 import com.reelfin.android.data.UnifiedMediaMapper
 import com.reelfin.android.smb.DiscoveredSmbHost
 import com.reelfin.android.smb.IndexedSmbFolder
+import com.reelfin.android.smb.MetadataSearchCandidate
+import com.reelfin.android.smb.OpenMetadataClient
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbClientManager
 import com.reelfin.android.smb.SmbNetworkScanner
 import com.reelfin.android.smb.SmbRemoteEntry
 import com.reelfin.android.smb.SmbScrapeProgress
-import com.reelfin.android.smb.TmdbScraperClient
-import com.reelfin.android.smb.TmdbSearchItem
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -235,7 +234,6 @@ private fun SourceOptionCard(
 fun SmbFoldersAndManagerScreen(
     shares: List<SmbShareConfig>,
     indexedFolders: List<IndexedSmbFolder>,
-    tmdbApiKey: String,
     scrapeProgress: SmbScrapeProgress,
     smbDb: SmbCatalogDatabase,
     isSetupFlow: Boolean,
@@ -244,7 +242,6 @@ fun SmbFoldersAndManagerScreen(
     onIndexAndScrapeFolder: (SmbShareConfig, String, String) -> Unit,
     onRemoveIndexedFolder: (String) -> Unit,
     onRescanAll: () -> Unit,
-    onSaveTmdbKey: (String) -> Unit,
     onPlayRawVideo: (UnifiedMediaItem) -> Unit,
     onFinishSetup: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null
@@ -262,7 +259,6 @@ fun SmbFoldersAndManagerScreen(
     var scanningLan by remember { mutableStateOf(false) }
     var showAddShareDialog by remember { mutableStateOf(false) }
     var prefillHost by remember { mutableStateOf("") }
-    var showTmdbDialog by remember { mutableStateOf(false) }
     var indexTargetPath by remember { mutableStateOf<String?>(null) }
 
     // Load directory entries whenever user enters a share or subfolder
@@ -332,12 +328,6 @@ fun SmbFoldersAndManagerScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (activeShare == null) {
-                    GlassIconButton(
-                        icon = Icons.Default.Key,
-                        contentDescription = "TMDB API Key",
-                        tint = if (tmdbApiKey.isNotBlank()) CinemaAmber else TextPrimary,
-                        onClick = { showTmdbDialog = true }
-                    )
                     GlassIconButton(
                         icon = Icons.Default.Add,
                         contentDescription = "Add SMB Share",
@@ -816,13 +806,6 @@ fun SmbFoldersAndManagerScreen(
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
-                    if (tmdbApiKey.isBlank()) {
-                        Text(
-                            text = "Tip: Add a free TMDB API key (Key icon) for automatic online posters, cast, and descriptions. Local .nfo and folder posters work right away.",
-                            color = CinemaAmber,
-                            fontSize = 11.sp
-                        )
-                    }
                     listOf(
                         "AUTO" to "Auto-Detect Movies & TV Shows",
                         "MOVIE" to "Movies Only",
@@ -852,44 +835,6 @@ fun SmbFoldersAndManagerScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { indexTargetPath = null }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
-    }
-
-    // TMDB API Key Configuration Dialog
-    if (showTmdbDialog) {
-        var draftKey by remember { mutableStateOf(tmdbApiKey) }
-        AlertDialog(
-            onDismissRequest = { showTmdbDialog = false },
-            containerColor = CarbonSurface,
-            shape = RoundedCornerShape(22.dp),
-            title = { Text("TMDB Scraper Key", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter your free TMDB v3 API key (from themoviedb.org) to scrape movie & TV posters, backdrops, cast, and episode details for SMB shares.",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    SmbDialogField(
-                        value = draftKey,
-                        onValueChange = { draftKey = it },
-                        placeholder = "TMDB API Key (v3)"
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onSaveTmdbKey(draftKey)
-                    showTmdbDialog = false
-                }) {
-                    Text("Save Key", color = CinemaAmber, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTmdbDialog = false }) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
@@ -986,25 +931,24 @@ private fun AddSmbShareDialog(
 }
 
 /**
- * Nova-style "Fix Match" TMDB manual re-scraper dialog for SMB movies & TV shows.
+ * Zero-key Nova-style "Fix Match" manual re-scraper dialog for SMB movies & TV shows.
  */
 @Composable
 fun FixMatchDialog(
     initialQuery: String,
     isTv: Boolean,
-    tmdbApiKey: String,
     onDismiss: () -> Unit,
-    onSelectCandidate: (TmdbSearchItem) -> Unit
+    onSelectCandidate: (MetadataSearchCandidate) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(initialQuery) }
     var searching by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<TmdbSearchItem>>(emptyList()) }
+    var results by remember { mutableStateOf<List<MetadataSearchCandidate>>(emptyList()) }
 
     LaunchedEffect(Unit) {
-        if (tmdbApiKey.isNotBlank() && query.isNotBlank()) {
+        if (query.isNotBlank()) {
             searching = true
-            results = TmdbScraperClient.searchCandidates(tmdbApiKey, query, isTv)
+            results = OpenMetadataClient.searchCandidates(query, isTv)
             searching = false
         }
     }
@@ -1013,56 +957,71 @@ fun FixMatchDialog(
         onDismissRequest = onDismiss,
         containerColor = CarbonSurface,
         shape = RoundedCornerShape(22.dp),
-        title = { Text("Fix Match (TMDB)", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        title = { Text("Fix Match", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (tmdbApiKey.isBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SmbDialogField(value = query, onValueChange = { query = it }, placeholder = "Search title...")
+                    }
+                    GlassIconButton(
+                        icon = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = CinemaAmber,
+                        onClick = {
+                            scope.launch {
+                                searching = true
+                                results = OpenMetadataClient.searchCandidates(query, isTv)
+                                searching = false
+                            }
+                        }
+                    )
+                }
+                if (searching) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = CinemaAmber, modifier = Modifier.size(24.dp))
+                    }
+                } else if (results.isEmpty()) {
                     Text(
-                        text = "Add your free TMDB API key in SMB Folders (Key icon) to search and re-match titles.",
-                        color = CinemaAmber,
-                        fontSize = 13.sp
+                        text = "No matches found. Try shortening or editing the title above.",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 8.dp)
                     )
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            SmbDialogField(value = query, onValueChange = { query = it }, placeholder = "Search title...")
-                        }
-                        GlassIconButton(
-                            icon = Icons.Default.Search,
-                            contentDescription = "Search TMDB",
-                            tint = CinemaAmber,
-                            onClick = {
-                                scope.launch {
-                                    searching = true
-                                    results = TmdbScraperClient.searchCandidates(tmdbApiKey, query, isTv)
-                                    searching = false
-                                }
-                            }
-                        )
-                    }
-                    if (searching) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = CinemaAmber, modifier = Modifier.size(24.dp))
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.height(220.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(results.take(10), key = { it.id }) { candidate ->
-                                Surface(
-                                    color = CarbonElevated,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectCandidate(candidate) }
+                    LazyColumn(
+                        modifier = Modifier.height(260.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(results, key = { "${it.source}:${it.id}" }) { candidate ->
+                            Surface(
+                                color = CarbonElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectCandidate(candidate) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
+                                    CinemaArtwork(
+                                        url = candidate.posterUrl ?: "",
+                                        contentDescription = candidate.title,
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .height(62.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = listOfNotNull(candidate.displayTitle, candidate.releaseYear?.toString()).joinToString(" · "),
+                                            text = listOfNotNull(candidate.title, candidate.year?.toString()).joinToString(" · "),
                                             color = TextPrimary,
                                             fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         if (!candidate.overview.isNullOrBlank()) {
                                             Text(
@@ -1070,7 +1029,8 @@ fun FixMatchDialog(
                                                 color = TextSecondary,
                                                 fontSize = 11.sp,
                                                 maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(top = 2.dp)
                                             )
                                         }
                                     }
