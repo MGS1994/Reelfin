@@ -1,0 +1,204 @@
+package com.reelfin.android.data
+
+import com.reelfin.android.smb.SmbCatalogDatabase
+import com.reelfin.android.smb.SmbMediaRecord
+
+enum class MediaOrigin(val label: String) {
+    JELLYFIN("Jellyfin"),
+    SMB("SMB")
+}
+
+/**
+ * Unified presentation & playback model shared across Jellyfin and Nova-style SMB libraries.
+ */
+data class UnifiedMediaItem(
+    val id: String,
+    val origin: MediaOrigin,
+    val name: String,
+    val type: String, // "Movie", "Series", "Episode"
+    val overview: String? = null,
+    val productionYear: Int? = null,
+    val officialRating: String? = null,
+    val communityRating: Float? = null,
+    val runtimeSeconds: Long = 0L,
+    val playbackPositionSeconds: Long = 0L,
+    val playedPercentage: Double = 0.0,
+    val isFavorite: Boolean = false,
+    val isPlayed: Boolean = false,
+    val genres: List<String> = emptyList(),
+    val seriesId: String? = null,
+    val seriesName: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val resolutionLabel: String? = null,
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val cast: List<PersonInfo> = emptyList(),
+    val jellyfinItem: JellyfinItem? = null,
+    val smbRecord: SmbMediaRecord? = null,
+    val smbShare: SmbShareConfig? = null,
+    val smbRelativePath: String? = null,
+    val smbSeriesKey: String? = null,
+    val smbEpisodes: List<UnifiedMediaItem> = emptyList(),
+    val lastPlayedMs: Long = 0L
+)
+
+object UnifiedMediaMapper {
+
+    fun fromJellyfin(session: ServerSession, item: JellyfinItem): UnifiedMediaItem {
+        return UnifiedMediaItem(
+            id = "jf:${item.id}",
+            origin = MediaOrigin.JELLYFIN,
+            name = item.name,
+            type = item.type,
+            overview = item.overview,
+            productionYear = item.productionYear,
+            officialRating = item.officialRating,
+            communityRating = item.communityRating,
+            runtimeSeconds = item.runtimeSeconds,
+            playbackPositionSeconds = item.playbackPositionSeconds,
+            playedPercentage = item.userData?.playedPercentage ?: 0.0,
+            isFavorite = item.userData?.isFavorite == true,
+            isPlayed = item.userData?.played == true,
+            genres = item.genres,
+            seriesId = item.seriesId,
+            seriesName = item.seriesName,
+            seasonNumber = item.seasonNumber,
+            episodeNumber = item.episodeNumber,
+            resolutionLabel = item.resolutionLabel,
+            posterUrl = JellyfinClient.posterUrl(session, item),
+            backdropUrl = JellyfinClient.backdropUrl(session, item),
+            cast = item.people.orEmpty(),
+            jellyfinItem = item
+        )
+    }
+
+    fun fromSmbRecord(record: SmbMediaRecord, share: SmbShareConfig?): UnifiedMediaItem {
+        return UnifiedMediaItem(
+            id = record.id,
+            origin = MediaOrigin.SMB,
+            name = record.title,
+            type = record.mediaType,
+            overview = record.overview,
+            productionYear = record.year,
+            communityRating = record.rating,
+            runtimeSeconds = record.durationMs / 1000L,
+            playbackPositionSeconds = record.positionMs / 1000L,
+            playedPercentage = record.playedPercentage,
+            isFavorite = record.favorite,
+            isPlayed = record.watched,
+            genres = record.genres,
+            seriesId = record.seriesKey,
+            seriesName = record.seriesTitle,
+            seasonNumber = record.seasonNumber,
+            episodeNumber = record.episodeNumber,
+            resolutionLabel = record.resolution,
+            posterUrl = record.posterUrl ?: "",
+            backdropUrl = record.backdropUrl ?: record.posterUrl ?: "",
+            cast = record.cast,
+            smbRecord = record,
+            smbShare = share,
+            smbRelativePath = record.relativePath,
+            smbSeriesKey = record.seriesKey,
+            lastPlayedMs = record.lastPlayedMs
+        )
+    }
+
+    /**
+     * Converts raw SMB database records into a cinema library of Movies + grouped Series,
+     * plus Continue Watching and Next Up shelves matching Nova Video Player behavior.
+     */
+    fun buildSmbLibrary(
+        records: List<SmbMediaRecord>,
+        sharesById: Map<String, SmbShareConfig>
+    ): SmbLibraryProjection {
+        val movies = records
+            .filter { it.mediaType == "Movie" }
+            .map { fromSmbRecord(it, sharesById[it.shareId]) }
+
+        val episodeGroups = records
+            .filter { it.mediaType == "Episode" && !it.seriesKey.isNullOrBlank() }
+            .groupBy { it.seriesKey!! }
+
+        val seriesList = mutableListOf<UnifiedMediaItem>()
+        val nextUpList = mutableListOf<UnifiedMediaItem>()
+
+        episodeGroups.forEach { (seriesKey, epRecords) ->
+            val sortedEps = epRecords
+                .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.fileName }))
+                .map { fromSmbRecord(it, sharesById[it.shareId]) }
+
+            val rep = sortedEps.firstOrNull { it.posterUrl.isNotBlank() } ?: sortedEps.first()
+            val allWatched = sortedEps.all { it.isPlayed }
+            val anyFavorite = sortedEps.any { it.isFavorite }
+
+            seriesList.add(
+                UnifiedMediaItem(
+                    id = seriesKey,
+                    origin = MediaOrigin.SMB,
+                    name = rep.seriesName ?: rep.name,
+                    type = "Series",
+                    overview = rep.overview,
+                    productionYear = rep.productionYear,
+                    communityRating = rep.communityRating,
+                    isFavorite = anyFavorite,
+                    isPlayed = allWatched,
+                    genres = rep.genres,
+                    resolutionLabel = rep.resolutionLabel,
+                    posterUrl = rep.posterUrl,
+                    backdropUrl = rep.backdropUrl,
+                    cast = rep.cast,
+                    smbShare = rep.smbShare,
+                    smbSeriesKey = seriesKey,
+                    smbEpisodes = sortedEps
+                )
+            )
+
+            // If at least one episode was started/watched, surface the next unwatched episode in Next Up
+            val hasActivity = sortedEps.any { it.isPlayed || it.playbackPositionSeconds > 15 }
+            if (hasActivity) {
+                val nextUnwatched = sortedEps.firstOrNull { !it.isPlayed }
+                if (nextUnwatched != null) {
+                    nextUpList.add(nextUnwatched)
+                }
+            }
+        }
+
+        val resumeList = records
+            .filter { !it.watched && it.positionMs > 15_000L }
+            .sortedByDescending { it.lastPlayedMs }
+            .map { fromSmbRecord(it, sharesById[it.shareId]) }
+
+        return SmbLibraryProjection(
+            libraryItems = (movies + seriesList).sortedByDescending { it.smbRecord?.updatedMs ?: 0L },
+            resumeItems = resumeList,
+            nextUpItems = nextUpList
+        )
+    }
+
+    fun fromRawSmbVideo(
+        share: SmbShareConfig,
+        relativePath: String,
+        fileName: String,
+        existingRecord: SmbMediaRecord?
+    ): UnifiedMediaItem {
+        if (existingRecord != null) {
+            return fromSmbRecord(existingRecord, share)
+        }
+        val cleanTitle = fileName.substringBeforeLast('.').replace('.', ' ').replace('_', ' ')
+        return UnifiedMediaItem(
+            id = SmbCatalogDatabase.makeItemId(share.id, relativePath),
+            origin = MediaOrigin.SMB,
+            name = cleanTitle,
+            type = "Movie",
+            smbShare = share,
+            smbRelativePath = relativePath
+        )
+    }
+}
+
+data class SmbLibraryProjection(
+    val libraryItems: List<UnifiedMediaItem> = emptyList(),
+    val resumeItems: List<UnifiedMediaItem> = emptyList(),
+    val nextUpItems: List<UnifiedMediaItem> = emptyList()
+)

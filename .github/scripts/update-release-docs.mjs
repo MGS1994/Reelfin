@@ -32,7 +32,7 @@ function runGit(args) {
 function parseSemver(raw) {
   const cleaned = String(raw || '').trim().replace(/^v/i, '');
   const match = cleaned.match(/^(\d+)\.(\d+)\.(\d+)/);
-  if (!match) return [0, 2, 0];
+  if (!match) return [0, 3, 0];
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
@@ -69,11 +69,11 @@ function resolveNextVersion(baseVersion, latestTag, mode) {
   if (mode === 'patch') return [anchor[0], anchor[1], anchor[2] + 1];
 
   // Auto mode: if base version in repo is newer than latest tag (or no tags exist), release base directly;
-  // otherwise auto-increment patch from latest tag.
+  // otherwise auto-increment minor from latest tag (0.3.0 -> 0.4.0 -> 0.5.0).
   if (!latest || compareSemver(base, latest) > 0) {
     return base;
   }
-  return [latest[0], latest[1], latest[2] + 1];
+  return [latest[0], latest[1] + 1, 0];
 }
 
 function collectCommits(previousTag) {
@@ -119,7 +119,7 @@ function replaceMarkerBlock(content, markerName, replacementBody) {
 // 1. Resolve version & Android versionCode
 const pkgPath = path.join(rootDir, 'package.json');
 const pkgJson = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-const baseVersion = pkgJson.version || '0.2.0';
+const baseVersion = pkgJson.version || '0.3.0';
 const latestTag = findLatestTag();
 const nextParts = resolveNextVersion(baseVersion, latestTag, bumpType);
 const nextVersion = formatSemver(nextParts);

@@ -9,3 +9,12 @@
 -dontwarn androidx.media3.decoder.ffmpeg.**
 -dontwarn org.jellyfin.media3.**
 
+# Keep SMBJ & BouncyCastle for SMB2/SMB3 network share streaming
+-keep class com.reelfin.android.smb.** { *; }
+-keep class com.hierynomus.** { *; }
+-keep class org.bouncycastle.** { *; }
+-dontwarn com.hierynomus.**
+-dontwarn org.bouncycastle.**
+-dontwarn javax.naming.**
+-dontwarn org.slf4j.**
+

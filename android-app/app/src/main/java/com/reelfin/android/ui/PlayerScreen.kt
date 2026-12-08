@@ -102,14 +102,26 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.data.JellyfinItem
+import com.reelfin.android.data.MediaOrigin
 import com.reelfin.android.data.PlaybackProgressPayload
 import com.reelfin.android.data.ServerSession
+import com.reelfin.android.data.SmbShareConfig
+import com.reelfin.android.data.UnifiedMediaItem
+import com.reelfin.android.smb.CachedSmbSubtitle
+import com.reelfin.android.smb.SmbCatalogDatabase
+import com.reelfin.android.smb.SmbClientManager
+import com.reelfin.android.smb.SmbDataSource
+import com.reelfin.android.smb.SmbMediaRecord
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -118,6 +130,7 @@ import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -142,6 +155,41 @@ private data class EmbeddedTrackOption(
     val label: String,
     val selected: Boolean
 )
+
+/**
+ * Routes Media3 requests between custom SMB2/SMB3 DataSource (for smb:// video URIs)
+ * and local FileDataSource (for cached .srt / .ass / .vtt subtitles copied from SMB folders).
+ */
+@UnstableApi
+private class SmbAndLocalFileDataSource(
+    private val share: SmbShareConfig,
+    private val relativePath: String
+) : DataSource {
+    private var activeDelegate: DataSource? = null
+
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+
+    override fun open(dataSpec: DataSpec): Long {
+        val delegate: DataSource = if (dataSpec.uri.scheme == "file") {
+            FileDataSource()
+        } else {
+            SmbDataSource(share, relativePath)
+        }
+        activeDelegate = delegate
+        return delegate.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return activeDelegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = activeDelegate?.uri
+
+    override fun close() {
+        runCatching { activeDelegate?.close() }
+        activeDelegate = null
+    }
+}
 
 private fun Context.findActivity(): Activity? {
     var current: Context = this
@@ -168,10 +216,11 @@ private fun formatDurationMs(ms: Long): String {
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
-    session: ServerSession,
-    initialItem: JellyfinItem,
-    nextEpisode: JellyfinItem? = null,
-    onPlayNext: ((JellyfinItem) -> Unit)? = null,
+    jellyfinSession: ServerSession?,
+    smbDb: SmbCatalogDatabase,
+    initialItem: UnifiedMediaItem,
+    nextEpisode: UnifiedMediaItem? = null,
+    onPlayNext: ((UnifiedMediaItem) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -181,20 +230,23 @@ fun PlayerScreen(
     }
     val scope = rememberCoroutineScope()
 
-    var item by remember(initialItem.id) { mutableStateOf(initialItem) }
+    val isSmb = initialItem.origin == MediaOrigin.SMB
+
+    var jfItem by remember(initialItem.id) { mutableStateOf(initialItem.jellyfinItem) }
     var streamProfile by remember(initialItem.id) { mutableStateOf(StreamProfile.DIRECT) }
     var selectedServerAudioIndex by remember(initialItem.id) {
         mutableStateOf(
-            initialItem.audioStreams.firstOrNull { it.isDefault }?.index
-                ?: initialItem.audioStreams.firstOrNull()?.index
+            initialItem.jellyfinItem?.audioStreams?.firstOrNull { it.isDefault }?.index
+                ?: initialItem.jellyfinItem?.audioStreams?.firstOrNull()?.index
         )
     }
     var selectedExternalSubIndex by remember(initialItem.id) { mutableStateOf<Int?>(null) }
+    var smbExternalSubs by remember(initialItem.id) { mutableStateOf<List<CachedSmbSubtitle>>(emptyList()) }
 
-    // Live ExoPlayer embedded tracks (instant zero-rebuffer switching for MKV/MP4!)
+    // Live ExoPlayer embedded & attached tracks
     var embeddedAudioTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
     var embeddedSubtitleTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
-    var activeCodecInfo by remember { mutableStateOf("Hardware + FFmpeg") }
+    var activeCodecInfo by remember { mutableStateOf(if (isSmb) "SMB Direct · FFmpeg" else "Hardware + FFmpeg") }
 
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var resizeModeIndex by remember { mutableIntStateOf(0) }
@@ -209,7 +261,7 @@ fun PlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var positionMs by remember(initialItem.id) {
         mutableLongStateOf(
-            if (initialItem.userData?.played != true && initialItem.playbackPositionSeconds > 10) {
+            if (!initialItem.isPlayed && initialItem.playbackPositionSeconds > 10) {
                 initialItem.playbackPositionSeconds * 1000L
             } else {
                 0L
@@ -248,22 +300,45 @@ fun PlayerScreen(
         }
     }
 
-    // Hydrate full MediaSources, Streams, and Chapters from Jellyfin
+    // Hydrate full Jellyfin streams/chapters OR ensure SMB record exists in local DB for resume tracking
     LaunchedEffect(initialItem.id) {
-        runCatching {
-            val service = JellyfinClient.createService(session.serverUrl)
-            val full = service.getItemDetail(
-                JellyfinClient.authHeader(session.deviceId, session.accessToken),
-                session.userId,
-                initialItem.id
-            )
-            item = full
-            if (selectedServerAudioIndex == null) {
-                selectedServerAudioIndex = full.audioStreams.firstOrNull { it.isDefault }?.index
-                    ?: full.audioStreams.firstOrNull()?.index
+        if (!isSmb && jellyfinSession != null && initialItem.jellyfinItem != null) {
+            runCatching {
+                val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                val full = service.getItemDetail(
+                    JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
+                    jellyfinSession.userId,
+                    initialItem.jellyfinItem.id
+                )
+                jfItem = full
+                if (selectedServerAudioIndex == null) {
+                    selectedServerAudioIndex = full.audioStreams.firstOrNull { it.isDefault }?.index
+                        ?: full.audioStreams.firstOrNull()?.index
+                }
+                if (full.runtimeSeconds > 0) {
+                    durationMs = full.runtimeSeconds * 1000L
+                }
             }
-            if (full.runtimeSeconds > 0) {
-                durationMs = full.runtimeSeconds * 1000L
+        } else if (isSmb && initialItem.smbShare != null && initialItem.smbRelativePath != null) {
+            // Ensure even raw folder-browsed SMB videos get resume & watched tracking
+            if (smbDb.getMediaById(initialItem.id) == null) {
+                val fileName = initialItem.smbRelativePath.substringAfterLast('\\').substringAfterLast('/')
+                smbDb.upsertMediaItem(
+                    SmbMediaRecord(
+                        id = initialItem.id,
+                        shareId = initialItem.smbShare.id,
+                        relativePath = initialItem.smbRelativePath,
+                        fileName = fileName,
+                        title = initialItem.name,
+                        mediaType = initialItem.type,
+                        seriesKey = initialItem.smbSeriesKey,
+                        seriesTitle = initialItem.seriesName,
+                        seasonNumber = initialItem.seasonNumber,
+                        episodeNumber = initialItem.episodeNumber,
+                        posterUrl = initialItem.posterUrl.ifBlank { null },
+                        backdropUrl = initialItem.backdropUrl.ifBlank { null }
+                    )
+                )
             }
         }
     }
@@ -301,7 +376,7 @@ fun PlayerScreen(
         }
     }
 
-    // Build All-Codec Media3 ExoPlayer: Hardware acceleration first + Jellyfin FFmpeg decoder fallback (AC3/EAC3/DTS/TrueHD/FLAC/Opus/HEVC/AV1)
+    // Build All-Codec Media3 ExoPlayer: Hardware acceleration + Jellyfin FFmpeg decoder fallback
     val exoPlayer = remember(context) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -320,62 +395,111 @@ fun PlayerScreen(
             }
     }
 
-    // Load stream when item, quality, HLS audio, or external WebVTT subtitle changes
-    val hlsAudioKey = if (streamProfile.isHls) selectedServerAudioIndex else null
-    LaunchedEffect(item.id, streamProfile, hlsAudioKey, selectedExternalSubIndex) {
+    // Load either SMB2/SMB3 stream (with auto-loaded SRT/ASS/VTT subs) OR Jellyfin Direct/HLS stream
+    val hlsAudioKey = if (!isSmb && streamProfile.isHls) selectedServerAudioIndex else null
+    LaunchedEffect(initialItem.id, streamProfile, hlsAudioKey, selectedExternalSubIndex) {
         playerError = null
         isBuffering = true
 
         val resumeTarget = if (exoPlayer.currentPosition > 2000L) exoPlayer.currentPosition else positionMs
 
-        val url = if (streamProfile.isHls) {
-            JellyfinClient.hlsStreamUrl(
-                session = session,
-                item = item,
-                maxBitrate = streamProfile.bitrate,
-                audioStreamIndex = selectedServerAudioIndex
-            )
+        if (isSmb) {
+            val share = initialItem.smbShare
+            val relPath = initialItem.smbRelativePath
+            if (share == null || relPath.isNullOrBlank()) {
+                isBuffering = false
+                playerError = "SMB share credentials or file path are missing for this video."
+                return@LaunchedEffect
+            }
+
+            // Auto-discover & cache sibling .srt / .ass / .ssa / .vtt subtitles from SMB folder
+            val cachedSubs = SmbClientManager.findAndCacheSiblingSubtitles(context, share, relPath)
+            smbExternalSubs = cachedSubs
+
+            val subConfigs = cachedSubs.mapIndexed { idx, sub ->
+                MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub.localFile))
+                    .setMimeType(sub.mimeType)
+                    .setLanguage(sub.language)
+                    .setLabel(sub.label)
+                    .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+
+            val virtualUri = Uri.parse("smb://${share.host}/${Uri.encode(relPath)}")
+            val mediaItem = MediaItem.Builder()
+                .setUri(virtualUri)
+                .setSubtitleConfigurations(subConfigs)
+                .build()
+
+            val routingFactory = DataSource.Factory {
+                SmbAndLocalFileDataSource(share, relPath)
+            }
+            val mediaSource = DefaultMediaSourceFactory(routingFactory).createMediaSource(mediaItem)
+
+            exoPlayer.setMediaSource(mediaSource)
+            exoPlayer.prepare()
+            if (resumeTarget > 2000L) {
+                exoPlayer.seekTo(resumeTarget)
+            }
+            exoPlayer.setPlaybackSpeed(playbackSpeed)
         } else {
-            JellyfinClient.directStreamUrl(session, item)
-        }
+            val sess = jellyfinSession
+            val currentJf = jfItem ?: initialItem.jellyfinItem
+            if (sess == null || currentJf == null) {
+                isBuffering = false
+                playerError = "Jellyfin session unavailable."
+                return@LaunchedEffect
+            }
 
-        val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(url))
-        val subIndex = selectedExternalSubIndex
-        if (subIndex != null) {
-            val subTrack = item.subtitleStreams.firstOrNull { it.index == subIndex }
-            val subUrl = JellyfinClient.subtitleVttUrl(session, item, subIndex)
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(subTrack?.language ?: "en")
-                .setLabel(subTrack?.displayTitle ?: "Subtitles")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            mediaBuilder.setSubtitleConfigurations(listOf(subConfig))
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .build()
-        }
-
-        exoPlayer.setMediaItem(mediaBuilder.build())
-        exoPlayer.prepare()
-        if (resumeTarget > 2000L) {
-            exoPlayer.seekTo(resumeTarget)
-        }
-        exoPlayer.setPlaybackSpeed(playbackSpeed)
-
-        runCatching {
-            val service = JellyfinClient.createService(session.serverUrl)
-            service.reportPlaybackStart(
-                JellyfinClient.authHeader(session.deviceId, session.accessToken),
-                PlaybackProgressPayload(
-                    itemId = item.id,
-                    mediaSourceId = item.primaryMediaSource?.id ?: item.id,
-                    positionTicks = resumeTarget * 10_000L,
-                    isPaused = false,
-                    playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
+            val url = if (streamProfile.isHls) {
+                JellyfinClient.hlsStreamUrl(
+                    session = sess,
+                    item = currentJf,
+                    maxBitrate = streamProfile.bitrate,
+                    audioStreamIndex = selectedServerAudioIndex
                 )
-            )
+            } else {
+                JellyfinClient.directStreamUrl(sess, currentJf)
+            }
+
+            val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(url))
+            val subIndex = selectedExternalSubIndex
+            if (subIndex != null) {
+                val subTrack = currentJf.subtitleStreams.firstOrNull { it.index == subIndex }
+                val subUrl = JellyfinClient.subtitleVttUrl(sess, currentJf, subIndex)
+                val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+                    .setMimeType(MimeTypes.TEXT_VTT)
+                    .setLanguage(subTrack?.language ?: "en")
+                    .setLabel(subTrack?.displayTitle ?: "Subtitles")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+                mediaBuilder.setSubtitleConfigurations(listOf(subConfig))
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            }
+
+            exoPlayer.setMediaItem(mediaBuilder.build())
+            exoPlayer.prepare()
+            if (resumeTarget > 2000L) {
+                exoPlayer.seekTo(resumeTarget)
+            }
+            exoPlayer.setPlaybackSpeed(playbackSpeed)
+
+            runCatching {
+                val service = JellyfinClient.createService(sess.serverUrl)
+                service.reportPlaybackStart(
+                    JellyfinClient.authHeader(sess.deviceId, sess.accessToken),
+                    PlaybackProgressPayload(
+                        itemId = currentJf.id,
+                        mediaSourceId = currentJf.primaryMediaSource?.id ?: currentJf.id,
+                        positionTicks = resumeTarget * 10_000L,
+                        isPaused = false,
+                        playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
+                    )
+                )
+            }
         }
     }
 
@@ -404,10 +528,8 @@ fun PlayerScreen(
         }
     }
 
-    // Live 400ms scrubber updater + 10s Jellyfin watch progress reporting
-    LaunchedEffect(exoPlayer, item.id) {
-        val service = JellyfinClient.createService(session.serverUrl)
-        val auth = JellyfinClient.authHeader(session.deviceId, session.accessToken)
+    // Live 400ms scrubber updater + 10s Jellyfin OR local SMB watch progress saving
+    LaunchedEffect(exoPlayer, initialItem.id) {
         var ticks = 0
         while (true) {
             delay(400)
@@ -420,23 +542,33 @@ fun PlayerScreen(
             ticks++
             if (ticks >= 25 && exoPlayer.currentPosition > 0L) {
                 ticks = 0
-                runCatching {
-                    service.reportPlaybackProgress(
-                        auth,
-                        PlaybackProgressPayload(
-                            itemId = item.id,
-                            mediaSourceId = item.primaryMediaSource?.id ?: item.id,
-                            positionTicks = exoPlayer.currentPosition * 10_000L,
-                            isPaused = !exoPlayer.isPlaying,
-                            playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
+                val curPos = exoPlayer.currentPosition
+                val curDur = exoPlayer.duration.coerceAtLeast(durationMs)
+                if (isSmb) {
+                    launch(Dispatchers.IO) {
+                        smbDb.updatePlaybackProgress(initialItem.id, curPos, curDur)
+                    }
+                } else if (jellyfinSession != null && jfItem != null) {
+                    val currentJf = jfItem!!
+                    runCatching {
+                        val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                        service.reportPlaybackProgress(
+                            JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
+                            PlaybackProgressPayload(
+                                itemId = currentJf.id,
+                                mediaSourceId = currentJf.primaryMediaSource?.id ?: currentJf.id,
+                                positionTicks = curPos * 10_000L,
+                                isPaused = !exoPlayer.isPlaying,
+                                playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
     }
 
-    // Track inspection + automatic all-codec fallback listener
+    // Track inspection + automatic codec fallback listener
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -505,7 +637,7 @@ fun PlayerScreen(
                             for (i in 0 until group.length) {
                                 if (group.isTrackSupported(i)) {
                                     val fmt = group.getTrackFormat(i)
-                                    val label = fmt.label ?: fmt.language?.uppercase() ?: "Track ${subList.size + 1}"
+                                    val label = fmt.label ?: fmt.language?.uppercase() ?: "Subtitle ${subList.size + 1}"
                                     subList.add(
                                         EmbeddedTrackOption(
                                             group = group,
@@ -522,44 +654,56 @@ fun PlayerScreen(
 
                 embeddedAudioTracks = audioList
                 embeddedSubtitleTracks = subList
-                val parts = listOfNotNull(videoCodecStr, audioCodecStr)
+                val parts = listOfNotNull(if (isSmb) "SMB" else null, videoCodecStr, audioCodecStr)
                 if (parts.isNotEmpty()) {
                     activeCodecInfo = parts.joinToString(" · ")
                 }
 
-                // Silent-audio safety net: if file has audio tracks but zero decoders could decode it, auto-transcode via HLS
-                if (hasAnyAudioGroup && !hasAnySupportedAudio && streamProfile == StreamProfile.DIRECT) {
+                // For Jellyfin Direct Play, if audio tracks exist with zero supported decoders, auto-transcode via HLS
+                if (!isSmb && hasAnyAudioGroup && !hasAnySupportedAudio && streamProfile == StreamProfile.DIRECT) {
                     streamProfile = StreamProfile.HLS_1080
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (streamProfile == StreamProfile.DIRECT) {
+                if (!isSmb && streamProfile == StreamProfile.DIRECT) {
                     streamProfile = StreamProfile.HLS_1080
                 } else {
                     isBuffering = false
-                    playerError = "Playback interrupted (${error.errorCodeName}). Switch quality below to resume."
+                    playerError = if (isSmb) {
+                        "SMB stream error (${error.errorCodeName}). Check that your NAS/PC is awake and reachable on Wi-Fi."
+                    } else {
+                        "Playback interrupted (${error.errorCodeName}). Switch quality below to resume."
+                    }
                 }
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val finalDur = exoPlayer.duration.coerceAtLeast(durationMs)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
-            scope.launch {
-                runCatching {
-                    val service = JellyfinClient.createService(session.serverUrl)
-                    service.reportPlaybackStopped(
-                        JellyfinClient.authHeader(session.deviceId, session.accessToken),
-                        PlaybackProgressPayload(
-                            itemId = item.id,
-                            mediaSourceId = item.primaryMediaSource?.id ?: item.id,
-                            positionTicks = finalPos * 10_000L,
-                            isPaused = true,
-                            playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
+            scope.launch(Dispatchers.IO) {
+                if (isSmb) {
+                    if (finalPos > 2000L) {
+                        smbDb.updatePlaybackProgress(initialItem.id, finalPos, finalDur)
+                    }
+                } else if (jellyfinSession != null && jfItem != null) {
+                    val currentJf = jfItem!!
+                    runCatching {
+                        val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                        service.reportPlaybackStopped(
+                            JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
+                            PlaybackProgressPayload(
+                                itemId = currentJf.id,
+                                mediaSourceId = currentJf.primaryMediaSource?.id ?: currentJf.id,
+                                positionTicks = finalPos * 10_000L,
+                                isPaused = true,
+                                playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -569,13 +713,13 @@ fun PlayerScreen(
     val remainingMs = (durationMs - displayedPos).coerceAtLeast(0L)
     val showUpNext = nextEpisode != null && onPlayNext != null && durationMs > 60_000L && remainingMs in 1L..20_000L
     val hasActiveSub = selectedExternalSubIndex != null || embeddedSubtitleTracks.any { it.selected }
+    val chapters = jfItem?.chapters.orEmpty()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Native Media3 Video + Hardware/FFmpeg Decoded Subtitles Surface
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -649,7 +793,6 @@ fun PlayerScreen(
                 }
         )
 
-        // Buffering spinner
         if (isBuffering && playerError == null) {
             CircularProgressIndicator(
                 color = CinemaAmber,
@@ -660,7 +803,7 @@ fun PlayerScreen(
             )
         }
 
-        // Double-Tap Seek Indicator (left or right side)
+        // Double-Tap Seek Indicator
         AnimatedVisibility(
             visible = seekBadgeText != null,
             enter = fadeIn(),
@@ -695,7 +838,7 @@ fun PlayerScreen(
             }
         }
 
-        // Vertical Glass Bar for Brightness (right edge) / Volume (left edge)
+        // Vertical Glass Bar for Brightness / Volume
         AnimatedVisibility(
             visible = gestureType != null,
             enter = fadeIn(),
@@ -747,7 +890,7 @@ fun PlayerScreen(
             }
         }
 
-        // Up Next Floating Glass Card
+        // Up Next Glass Card
         AnimatedVisibility(
             visible = showUpNext && !isLocked && drawerTab == null,
             enter = fadeIn(),
@@ -847,9 +990,9 @@ fun PlayerScreen(
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = if (!item.seriesName.isNullOrBlank()) {
-                                        "${item.seriesName} · ${item.name}"
-                                    } else item.name,
+                                    text = if (!initialItem.seriesName.isNullOrBlank()) {
+                                        "${initialItem.seriesName} · ${initialItem.name}"
+                                    } else initialItem.name,
                                     color = TextPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -858,11 +1001,12 @@ fun PlayerScreen(
                                 )
                                 Text(
                                     text = listOfNotNull(
-                                        if (item.seasonNumber != null && item.episodeNumber != null) {
-                                            "S${item.seasonNumber} E${item.episodeNumber}"
-                                        } else item.productionYear?.toString(),
+                                        if (initialItem.seasonNumber != null && initialItem.episodeNumber != null) {
+                                            "S${initialItem.seasonNumber} E${initialItem.episodeNumber}"
+                                        } else initialItem.productionYear?.toString(),
                                         activeCodecInfo,
-                                        streamProfile.shortLabel
+                                        if (!isSmb) streamProfile.shortLabel else null,
+                                        if (isSmb && smbExternalSubs.isNotEmpty()) "${smbExternalSubs.size} SMB sub(s)" else null
                                     ).joinToString(" · "),
                                     color = TextSecondary,
                                     fontSize = 11.sp,
@@ -900,7 +1044,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Center Modern Transport Cluster
+                    // Center Transport Controls
                     Row(
                         modifier = Modifier.align(Alignment.Center),
                         verticalAlignment = Alignment.CenterVertically,
@@ -960,7 +1104,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Bottom Glass Scrubber + Quick Action Pills
+                    // Bottom Scrubber + Scrollable Quick Action Row
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -984,7 +1128,7 @@ fun PlayerScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${currentResizeLabel} · -${formatDurationMs(remainingMs)}",
+                                text = "$currentResizeLabel · -${formatDurationMs(remainingMs)}",
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )
@@ -992,7 +1136,6 @@ fun PlayerScreen(
 
                         val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            // Subtle buffered progress indicator behind slider
                             val bufFrac = (bufferedMs.toFloat() / sliderMax).coerceIn(0f, 1f)
                             Box(
                                 modifier = Modifier
@@ -1033,7 +1176,6 @@ fun PlayerScreen(
                             )
                         }
 
-                        // Modern Quick Action Pill Row (horizontally scrollable for portrait & compact screens)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1052,18 +1194,20 @@ fun PlayerScreen(
                                 active = hasActiveSub,
                                 onClick = { drawerTab = PlayerDrawerTab.SUBTITLES }
                             )
-                            PlayerActionChip(
-                                icon = Icons.Default.HighQuality,
-                                label = streamProfile.shortLabel,
-                                onClick = { drawerTab = PlayerDrawerTab.QUALITY }
-                            )
+                            if (!isSmb) {
+                                PlayerActionChip(
+                                    icon = Icons.Default.HighQuality,
+                                    label = streamProfile.shortLabel,
+                                    onClick = { drawerTab = PlayerDrawerTab.QUALITY }
+                                )
+                            }
                             PlayerActionChip(
                                 icon = Icons.Default.Speed,
                                 label = "${playbackSpeed}x",
                                 active = playbackSpeed != 1f,
                                 onClick = { drawerTab = PlayerDrawerTab.SPEED }
                             )
-                            if (!item.chapters.isNullOrEmpty()) {
+                            if (chapters.isNotEmpty()) {
                                 PlayerActionChip(
                                     icon = Icons.AutoMirrored.Filled.List,
                                     label = "Chapters",
@@ -1107,15 +1251,17 @@ fun PlayerScreen(
                         Text(playerError!!, color = TextSecondary, fontSize = 13.sp)
                         Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = {
-                                    streamProfile = StreamProfile.HLS_720
-                                    playerError = null
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Switch to HLS 720p", fontWeight = FontWeight.SemiBold)
+                            if (!isSmb) {
+                                Button(
+                                    onClick = {
+                                        streamProfile = StreamProfile.HLS_720
+                                        playerError = null
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Switch to HLS 720p", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                             TextButton(onClick = onBack) {
                                 Text("Close", color = TextPrimary)
@@ -1174,7 +1320,7 @@ fun PlayerScreen(
                         ) {
                             when (activeTab) {
                                 PlayerDrawerTab.AUDIO -> {
-                                    if (streamProfile == StreamProfile.DIRECT && embeddedAudioTracks.isNotEmpty()) {
+                                    if ((isSmb || streamProfile == StreamProfile.DIRECT) && embeddedAudioTracks.isNotEmpty()) {
                                         items(embeddedAudioTracks) { opt ->
                                             DrawerOptionRow(
                                                 label = opt.label,
@@ -1190,8 +1336,8 @@ fun PlayerScreen(
                                                 }
                                             )
                                         }
-                                    } else {
-                                        items(item.audioStreams, key = { "srv-aud-${it.index}" }) { track ->
+                                    } else if (!isSmb) {
+                                        items(jfItem?.audioStreams.orEmpty(), key = { "srv-aud-${it.index}" }) { track ->
                                             val title = track.displayTitle
                                                 ?: "${track.language?.uppercase() ?: "Audio"} · ${track.codec?.uppercase() ?: ""}"
                                             DrawerOptionRow(
@@ -1225,7 +1371,7 @@ fun PlayerScreen(
                                     if (embeddedSubtitleTracks.isNotEmpty()) {
                                         items(embeddedSubtitleTracks) { opt ->
                                             DrawerOptionRow(
-                                                label = "${opt.label} (Embedded)",
+                                                label = opt.label,
                                                 selected = opt.selected && selectedExternalSubIndex == null,
                                                 onClick = {
                                                     selectedExternalSubIndex = null
@@ -1241,15 +1387,17 @@ fun PlayerScreen(
                                             )
                                         }
                                     }
-                                    items(item.subtitleStreams, key = { "ext-sub-${it.index}" }) { track ->
-                                        DrawerOptionRow(
-                                            label = track.displayTitle ?: track.language?.uppercase() ?: "Subtitle ${track.index}",
-                                            selected = selectedExternalSubIndex == track.index,
-                                            onClick = {
-                                                selectedExternalSubIndex = track.index
-                                                drawerTab = null
-                                            }
-                                        )
+                                    if (!isSmb) {
+                                        items(jfItem?.subtitleStreams.orEmpty(), key = { "ext-sub-${it.index}" }) { track ->
+                                            DrawerOptionRow(
+                                                label = track.displayTitle ?: track.language?.uppercase() ?: "Subtitle ${track.index}",
+                                                selected = selectedExternalSubIndex == track.index,
+                                                onClick = {
+                                                    selectedExternalSubIndex = track.index
+                                                    drawerTab = null
+                                                }
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1280,7 +1428,7 @@ fun PlayerScreen(
                                 }
 
                                 PlayerDrawerTab.CHAPTERS -> {
-                                    items(item.chapters.orEmpty()) { ch ->
+                                    items(chapters) { ch ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()

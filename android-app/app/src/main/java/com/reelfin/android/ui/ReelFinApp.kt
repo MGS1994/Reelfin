@@ -40,10 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,16 +84,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reelfin.android.BuildConfig
+import com.reelfin.android.data.AppSourceMode
 import com.reelfin.android.data.AuthRequest
 import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.data.JellyfinItem
+import com.reelfin.android.data.MediaOrigin
 import com.reelfin.android.data.QuickConnectAuthRequest
 import com.reelfin.android.data.ServerSession
 import com.reelfin.android.data.SessionManager
+import com.reelfin.android.data.SmbShareConfig
+import com.reelfin.android.data.UnifiedMediaItem
+import com.reelfin.android.data.UnifiedMediaMapper
+import com.reelfin.android.smb.IndexedSmbFolder
+import com.reelfin.android.smb.SmbCatalogDatabase
+import com.reelfin.android.smb.SmbLibraryScraper
+import com.reelfin.android.smb.SmbScrapeProgress
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -100,99 +113,220 @@ import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class NavTab(val id: String, val label: String) {
     Home("home", "Home"),
     Movies("movies", "Movies"),
     Series("series", "Series"),
+    Folders("folders", "Folders"),
     MyList("mylist", "My List"),
     Search("search", "Search")
 }
 
+private enum class SourceFilter(val label: String) {
+    ALL("All"),
+    JELLYFIN("Jellyfin"),
+    SMB("SMB")
+}
+
 private data class ActivePlayback(
-    val item: JellyfinItem,
-    val nextEpisode: JellyfinItem? = null
+    val item: UnifiedMediaItem,
+    val nextEpisode: UnifiedMediaItem? = null
 )
 
 private sealed interface AppRoute {
-    data object Connect : AppRoute
-    data class Main(val session: ServerSession) : AppRoute
-    data class Detail(val session: ServerSession, val item: JellyfinItem) : AppRoute
-    data class Player(val session: ServerSession, val playback: ActivePlayback) : AppRoute
+    data object Onboarding : AppRoute
+    data class ConnectJellyfin(val mode: AppSourceMode) : AppRoute
+    data class SmbSetup(val mode: AppSourceMode) : AppRoute
+    data class Main(val mode: AppSourceMode, val session: ServerSession?) : AppRoute
+    data class Detail(val mode: AppSourceMode, val session: ServerSession?, val item: UnifiedMediaItem) : AppRoute
+    data class Player(val session: ServerSession?, val playback: ActivePlayback) : AppRoute
 }
 
 @Composable
 fun ReelFinApp() {
     val context = LocalContext.current
     val sessionManager = remember(context) { SessionManager(context) }
+    val smbDb = remember(context) { SmbCatalogDatabase(context) }
     val scope = rememberCoroutineScope()
 
+    var sourceMode by remember { mutableStateOf(sessionManager.loadSourceMode()) }
     var session by remember { mutableStateOf(sessionManager.loadSession()) }
+    var smbShares by remember { mutableStateOf(sessionManager.loadSmbShares()) }
+    var indexedFolders by remember { mutableStateOf(smbDb.getIndexedFolders()) }
+    var tmdbApiKey by remember { mutableStateOf(sessionManager.getTmdbApiKey()) }
+    var smbSetupDismissed by remember { mutableStateOf(smbShares.isNotEmpty()) }
+    var jellyfinSetupSkipped by remember { mutableStateOf(false) }
+
     var activeTab by remember { mutableStateOf(NavTab.Home) }
-    var resumeItems by remember { mutableStateOf<List<JellyfinItem>>(emptyList()) }
-    var nextUpItems by remember { mutableStateOf<List<JellyfinItem>>(emptyList()) }
-    var libraryItems by remember { mutableStateOf<List<JellyfinItem>>(emptyList()) }
-    var selectedItem by remember { mutableStateOf<JellyfinItem?>(null) }
+    var sourceFilter by remember { mutableStateOf(SourceFilter.ALL) }
+    var resumeItems by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
+    var nextUpItems by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
+    var libraryItems by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
+    var selectedItem by remember { mutableStateOf<UnifiedMediaItem?>(null) }
     var activePlayback by remember { mutableStateOf<ActivePlayback?>(null) }
     var loading by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
-    var showAccountDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var scrapeProgress by remember { mutableStateOf(SmbScrapeProgress()) }
 
     val activeSession = session
+    val activeMode = sourceMode
 
-    // Load Jellyfin shelves whenever signed in or refreshed
-    LaunchedEffect(activeSession, refreshTrigger) {
-        val sess = activeSession ?: return@LaunchedEffect
-        loading = libraryItems.isEmpty()
-        loadError = null
-        runCatching {
-            val service = JellyfinClient.createService(sess.serverUrl)
-            val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
-            resumeItems = service.getResumeItems(auth, sess.userId).items
-            nextUpItems = runCatching {
-                service.getNextUpItems(auth, sess.userId).items
-            }.getOrDefault(emptyList())
-            libraryItems = service.getLibraryItems(auth, sess.userId).items
-        }.onFailure { err ->
-            loadError = err.message ?: "Could not reach ${sess.serverName}"
+    fun triggerScrapeFolder(share: SmbShareConfig, folderPath: String, mediaKind: String) {
+        val folder = IndexedSmbFolder(
+            shareId = share.id,
+            folderPath = folderPath,
+            mediaKind = mediaKind
+        )
+        smbDb.upsertIndexedFolder(folder)
+        indexedFolders = smbDb.getIndexedFolders()
+        scope.launch {
+            SmbLibraryScraper.scrapeIndexedFolder(
+                context = context,
+                share = share,
+                folder = folder,
+                tmdbApiKey = tmdbApiKey,
+                db = smbDb,
+                onProgress = { prog -> scrapeProgress = prog }
+            )
+            indexedFolders = smbDb.getIndexedFolders()
+            refreshTrigger++
         }
+    }
+
+    fun triggerRescanAllSmb() {
+        val currentShares = smbShares.associateBy { it.id }
+        val folders = smbDb.getIndexedFolders()
+        if (folders.isEmpty()) return
+        scope.launch {
+            for (folder in folders) {
+                val share = currentShares[folder.shareId] ?: continue
+                SmbLibraryScraper.scrapeIndexedFolder(
+                    context = context,
+                    share = share,
+                    folder = folder,
+                    tmdbApiKey = tmdbApiKey,
+                    db = smbDb,
+                    onProgress = { prog -> scrapeProgress = prog }
+                )
+            }
+            indexedFolders = smbDb.getIndexedFolders()
+            refreshTrigger++
+        }
+    }
+
+    // Load unified Jellyfin + SMB libraries whenever mode, session, shares, or refresh changes
+    LaunchedEffect(activeMode, activeSession, smbShares, refreshTrigger) {
+        val mode = activeMode ?: return@LaunchedEffect
+        val wantsJellyfin = (mode == AppSourceMode.JELLYFIN || mode == AppSourceMode.BOTH) && activeSession != null
+        val wantsSmb = mode == AppSourceMode.SMB || mode == AppSourceMode.BOTH
+
+        loading = libraryItems.isEmpty() && wantsJellyfin
+        loadError = null
+
+        val combinedResume = mutableListOf<UnifiedMediaItem>()
+        val combinedNextUp = mutableListOf<UnifiedMediaItem>()
+        val combinedLibrary = mutableListOf<UnifiedMediaItem>()
+
+        // 1. Load local SMB scraped catalog instantaneously from SQLite
+        if (wantsSmb) {
+            val smbProjection = withContext(Dispatchers.IO) {
+                val records = smbDb.getAllMediaItems()
+                UnifiedMediaMapper.buildSmbLibrary(records, smbShares.associateBy { it.id })
+            }
+            combinedResume.addAll(smbProjection.resumeItems)
+            combinedNextUp.addAll(smbProjection.nextUpItems)
+            combinedLibrary.addAll(smbProjection.libraryItems)
+        }
+
+        // 2. Load Jellyfin shelves if signed in
+        if (wantsJellyfin && activeSession != null) {
+            runCatching {
+                val service = JellyfinClient.createService(activeSession.serverUrl)
+                val auth = JellyfinClient.authHeader(activeSession.deviceId, activeSession.accessToken)
+                val jfResume = service.getResumeItems(auth, activeSession.userId).items
+                    .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                val jfNextUp = runCatching {
+                    service.getNextUpItems(auth, activeSession.userId).items
+                        .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                }.getOrDefault(emptyList())
+                val jfLibrary = service.getLibraryItems(auth, activeSession.userId).items
+                    .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+
+                combinedResume.addAll(0, jfResume)
+                combinedNextUp.addAll(0, jfNextUp)
+                combinedLibrary.addAll(0, jfLibrary)
+            }.onFailure { err ->
+                if (!wantsSmb || combinedLibrary.isEmpty()) {
+                    loadError = err.message ?: "Could not reach ${activeSession.serverName}"
+                }
+            }
+        }
+
+        resumeItems = combinedResume
+        nextUpItems = combinedNextUp
+        libraryItems = combinedLibrary
         loading = false
     }
 
-    fun startPlayback(target: JellyfinItem, explicitNext: JellyfinItem? = null) {
-        val sess = activeSession ?: return
+    fun startPlayback(target: UnifiedMediaItem, explicitNext: UnifiedMediaItem? = null) {
         scope.launch {
-            if (target.type == "Series") {
-                val service = JellyfinClient.createService(sess.serverUrl)
-                val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
-                val eps = runCatching {
-                    service.getSeriesEpisodes(auth, target.id, sess.userId).items
-                }.getOrDefault(emptyList())
-                val firstToPlay = eps.firstOrNull { it.userData?.played != true } ?: eps.firstOrNull()
-                if (firstToPlay != null) {
-                    val idx = eps.indexOfFirst { it.id == firstToPlay.id }
-                    val nextEp = if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
-                    activePlayback = ActivePlayback(firstToPlay, nextEp)
+            if (target.origin == MediaOrigin.SMB) {
+                if (target.type == "Series") {
+                    val eps = target.smbEpisodes
+                    val firstToPlay = eps.firstOrNull { !it.isPlayed } ?: eps.firstOrNull()
+                    if (firstToPlay != null) {
+                        val idx = eps.indexOfFirst { it.id == firstToPlay.id }
+                        val nextEp = if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
+                        activePlayback = ActivePlayback(firstToPlay, nextEp)
+                    }
+                } else {
+                    val nextEp = explicitNext ?: findNextSmbEpisode(target, smbDb, smbShares)
+                    activePlayback = ActivePlayback(target, nextEp)
                 }
             } else {
-                val nextEp = explicitNext ?: findNextEpisode(sess, target)
-                activePlayback = ActivePlayback(target, nextEp)
+                val sess = activeSession ?: return@launch
+                val jf = target.jellyfinItem ?: return@launch
+                if (jf.type == "Series") {
+                    val service = JellyfinClient.createService(sess.serverUrl)
+                    val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
+                    val eps = runCatching {
+                        service.getSeriesEpisodes(auth, jf.id, sess.userId).items
+                    }.getOrDefault(emptyList())
+                    val firstToPlay = eps.firstOrNull { it.userData?.played != true } ?: eps.firstOrNull()
+                    if (firstToPlay != null) {
+                        val idx = eps.indexOfFirst { it.id == firstToPlay.id }
+                        val nextEp = if (idx >= 0 && idx + 1 < eps.size) {
+                            UnifiedMediaMapper.fromJellyfin(sess, eps[idx + 1])
+                        } else null
+                        activePlayback = ActivePlayback(UnifiedMediaMapper.fromJellyfin(sess, firstToPlay), nextEp)
+                    }
+                } else {
+                    val nextEp = explicitNext ?: findNextJellyfinEpisode(sess, jf)
+                    activePlayback = ActivePlayback(target, nextEp)
+                }
             }
         }
     }
 
     val currentRoute: AppRoute = when {
-        activeSession == null -> AppRoute.Connect
+        activeMode == null -> AppRoute.Onboarding
         activePlayback != null -> AppRoute.Player(activeSession, activePlayback!!)
-        selectedItem != null -> AppRoute.Detail(activeSession, selectedItem!!)
-        else -> AppRoute.Main(activeSession)
+        selectedItem != null -> AppRoute.Detail(activeMode, activeSession, selectedItem!!)
+        (activeMode == AppSourceMode.JELLYFIN || (activeMode == AppSourceMode.BOTH && !jellyfinSetupSkipped)) && activeSession == null ->
+            AppRoute.ConnectJellyfin(activeMode)
+        (activeMode == AppSourceMode.SMB || activeMode == AppSourceMode.BOTH) && !smbSetupDismissed && smbShares.isEmpty() ->
+            AppRoute.SmbSetup(activeMode)
+        else -> AppRoute.Main(activeMode, activeSession)
     }
 
-    // Fluid top-level screen transitions
     AnimatedContent(
         targetState = currentRoute,
         transitionSpec = {
@@ -209,21 +343,84 @@ fun ReelFinApp() {
         label = "appRouteTransition"
     ) { route ->
         when (route) {
-            AppRoute.Connect -> ConnectServerScreen(
+            AppRoute.Onboarding -> SourceModeOnboardingScreen(
+                onSelectMode = { chosen ->
+                    sessionManager.saveSourceMode(chosen)
+                    sourceMode = chosen
+                    jellyfinSetupSkipped = false
+                    smbSetupDismissed = smbShares.isNotEmpty()
+                    activeTab = NavTab.Home
+                    sourceFilter = SourceFilter.ALL
+                }
+            )
+
+            is AppRoute.ConnectJellyfin -> ConnectServerScreen(
                 sessionManager = sessionManager,
+                canSkipToSmb = route.mode == AppSourceMode.BOTH,
+                onChangeMode = {
+                    sessionManager.clearSourceMode()
+                    sourceMode = null
+                },
+                onSkipToSmb = {
+                    jellyfinSetupSkipped = true
+                },
                 onConnected = { saved ->
                     sessionManager.saveSession(saved)
                     session = saved
                 }
             )
 
+            is AppRoute.SmbSetup -> SmbFoldersAndManagerScreen(
+                shares = smbShares,
+                indexedFolders = indexedFolders,
+                tmdbApiKey = tmdbApiKey,
+                scrapeProgress = scrapeProgress,
+                smbDb = smbDb,
+                isSetupFlow = true,
+                onAddOrUpdateShare = { share ->
+                    smbShares = sessionManager.upsertSmbShare(share)
+                },
+                onDeleteShare = { share ->
+                    smbShares = sessionManager.removeSmbShare(share.id)
+                    smbDb.deleteByShare(share.id)
+                    indexedFolders = smbDb.getIndexedFolders()
+                    refreshTrigger++
+                },
+                onIndexAndScrapeFolder = { share, path, kind ->
+                    triggerScrapeFolder(share, path, kind)
+                },
+                onRemoveIndexedFolder = { folderId ->
+                    smbDb.removeIndexedFolder(folderId)
+                    indexedFolders = smbDb.getIndexedFolders()
+                },
+                onRescanAll = { triggerRescanAllSmb() },
+                onSaveTmdbKey = { key ->
+                    sessionManager.saveTmdbApiKey(key)
+                    tmdbApiKey = key.trim()
+                },
+                onPlayRawVideo = { video -> startPlayback(video) },
+                onFinishSetup = {
+                    smbSetupDismissed = true
+                    refreshTrigger++
+                },
+                onOpenSettings = {
+                    sessionManager.clearSourceMode()
+                    sourceMode = null
+                }
+            )
+
             is AppRoute.Player -> PlayerScreen(
-                session = route.session,
+                jellyfinSession = route.session,
+                smbDb = smbDb,
                 initialItem = route.playback.item,
                 nextEpisode = route.playback.nextEpisode,
                 onPlayNext = { nextEp ->
                     scope.launch {
-                        val following = findNextEpisode(route.session, nextEp)
+                        val following = if (nextEp.origin == MediaOrigin.SMB) {
+                            findNextSmbEpisode(nextEp, smbDb, smbShares)
+                        } else if (route.session != null && nextEp.jellyfinItem != null) {
+                            findNextJellyfinEpisode(route.session, nextEp.jellyfinItem)
+                        } else null
                         activePlayback = ActivePlayback(item = nextEp, nextEpisode = following)
                     }
                 },
@@ -239,30 +436,78 @@ fun ReelFinApp() {
                     refreshTrigger++
                 }
                 DetailScreen(
-                    session = route.session,
+                    jellyfinSession = route.session,
+                    smbDb = smbDb,
+                    tmdbApiKey = tmdbApiKey,
                     initialItem = route.item,
                     onBack = {
                         selectedItem = null
                         refreshTrigger++
                     },
-                    onPlay = { itemToPlay, nextEp -> startPlayback(itemToPlay, nextEp) }
+                    onPlay = { itemToPlay, nextEp -> startPlayback(itemToPlay, nextEp) },
+                    onMetadataUpdated = {
+                        refreshTrigger++
+                        // Reload updated SMB item if still viewing detail
+                        if (route.item.origin == MediaOrigin.SMB) {
+                            val records = smbDb.getAllMediaItems()
+                            val proj = UnifiedMediaMapper.buildSmbLibrary(records, smbShares.associateBy { it.id })
+                            val refreshed = proj.libraryItems.firstOrNull {
+                                it.id == route.item.id || (route.item.smbSeriesKey != null && it.tmdbOrPathMatches(route.item))
+                            }
+                            if (refreshed != null) selectedItem = refreshed
+                        }
+                    }
                 )
             }
 
             is AppRoute.Main -> {
-                val sess = route.session
+                val mode = route.mode
+                val hasSmb = mode == AppSourceMode.SMB || mode == AppSourceMode.BOTH
+                val hasBoth = mode == AppSourceMode.BOTH
+
+                val effectiveFilter = if (hasBoth) sourceFilter else SourceFilter.ALL
+                val filteredResume = remember(resumeItems, effectiveFilter) {
+                    resumeItems.filterByOrigin(effectiveFilter)
+                }
+                val filteredNextUp = remember(nextUpItems, effectiveFilter) {
+                    nextUpItems.filterByOrigin(effectiveFilter)
+                }
+                val filteredLibrary = remember(libraryItems, effectiveFilter) {
+                    libraryItems.filterByOrigin(effectiveFilter)
+                }
+
+                val dockDestinations = remember(hasSmb) {
+                    if (hasSmb) {
+                        listOf(
+                            DockDestination(NavTab.Home.id, NavTab.Home.label, Icons.Default.Home),
+                            DockDestination(NavTab.Movies.id, NavTab.Movies.label, Icons.Default.Movie),
+                            DockDestination(NavTab.Series.id, NavTab.Series.label, Icons.Default.Tv),
+                            DockDestination(NavTab.Folders.id, NavTab.Folders.label, Icons.Default.Folder),
+                            DockDestination(NavTab.Search.id, NavTab.Search.label, Icons.Default.Search)
+                        )
+                    } else {
+                        listOf(
+                            DockDestination(NavTab.Home.id, NavTab.Home.label, Icons.Default.Home),
+                            DockDestination(NavTab.Movies.id, NavTab.Movies.label, Icons.Default.Movie),
+                            DockDestination(NavTab.Series.id, NavTab.Series.label, Icons.Default.Tv),
+                            DockDestination(NavTab.MyList.id, NavTab.MyList.label, Icons.Default.Bookmark),
+                            DockDestination(NavTab.Search.id, NavTab.Search.label, Icons.Default.Search)
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(ObsidianBg)
                 ) {
-                    if (loading) {
+                    if (loading && activeTab != NavTab.Folders) {
                         HomeSkeletonLoader()
-                    } else if (loadError != null && libraryItems.isEmpty()) {
+                    } else if (loadError != null && filteredLibrary.isEmpty() && activeTab != NavTab.Folders) {
                         ErrorEmptyState(
                             message = loadError!!,
                             onRetry = { refreshTrigger++ },
-                            onSwitchServer = { showAccountDialog = true }
+                            onSwitchServer = { showSettingsDialog = true }
                         )
                     } else {
                         AnimatedContent(
@@ -272,38 +517,71 @@ fun ReelFinApp() {
                         ) { tab ->
                             when (tab) {
                                 NavTab.Home -> HomeScreen(
-                                    session = sess,
-                                    resumeItems = resumeItems,
-                                    nextUpItems = nextUpItems,
-                                    libraryItems = libraryItems,
+                                    hasBothSources = hasBoth,
+                                    hasSmb = hasSmb,
+                                    sourceFilter = sourceFilter,
+                                    onSourceFilterChange = { sourceFilter = it },
+                                    scrapeProgress = scrapeProgress,
+                                    resumeItems = filteredResume,
+                                    nextUpItems = filteredNextUp,
+                                    libraryItems = filteredLibrary,
                                     onSelect = { selectedItem = it },
                                     onPlay = { startPlayback(it) },
-                                    onRefresh = { refreshTrigger++ },
-                                    onOpenAccount = { showAccountDialog = true }
+                                    onOpenFolders = { activeTab = NavTab.Folders },
+                                    onRefresh = {
+                                        refreshTrigger++
+                                        if (hasSmb && indexedFolders.isNotEmpty() && !scrapeProgress.isRunning) {
+                                            triggerRescanAllSmb()
+                                        }
+                                    },
+                                    onOpenAccount = { showSettingsDialog = true }
+                                )
+
+                                NavTab.Folders -> SmbFoldersAndManagerScreen(
+                                    shares = smbShares,
+                                    indexedFolders = indexedFolders,
+                                    tmdbApiKey = tmdbApiKey,
+                                    scrapeProgress = scrapeProgress,
+                                    smbDb = smbDb,
+                                    isSetupFlow = false,
+                                    onAddOrUpdateShare = { share ->
+                                        smbShares = sessionManager.upsertSmbShare(share)
+                                    },
+                                    onDeleteShare = { share ->
+                                        smbShares = sessionManager.removeSmbShare(share.id)
+                                        smbDb.deleteByShare(share.id)
+                                        indexedFolders = smbDb.getIndexedFolders()
+                                        refreshTrigger++
+                                    },
+                                    onIndexAndScrapeFolder = { share, path, kind ->
+                                        triggerScrapeFolder(share, path, kind)
+                                    },
+                                    onRemoveIndexedFolder = { folderId ->
+                                        smbDb.removeIndexedFolder(folderId)
+                                        indexedFolders = smbDb.getIndexedFolders()
+                                    },
+                                    onRescanAll = { triggerRescanAllSmb() },
+                                    onSaveTmdbKey = { key ->
+                                        sessionManager.saveTmdbApiKey(key)
+                                        tmdbApiKey = key.trim()
+                                    },
+                                    onPlayRawVideo = { video -> startPlayback(video) }
                                 )
 
                                 else -> BrowseScreen(
                                     tab = tab,
-                                    session = sess,
-                                    libraryItems = libraryItems,
+                                    libraryItems = filteredLibrary,
                                     searchQuery = searchQuery,
                                     onSearchQueryChange = { searchQuery = it },
                                     onSelect = { selectedItem = it },
-                                    onOpenAccount = { showAccountDialog = true }
+                                    onOpenAccount = { showSettingsDialog = true }
                                 )
                             }
                         }
                     }
 
-                    // Modern Floating Translucent Glass Dock
                     FloatingGlassDock(
-                        destinations = listOf(
-                            DockDestination(NavTab.Home.id, NavTab.Home.label, Icons.Default.Home),
-                            DockDestination(NavTab.Movies.id, NavTab.Movies.label, Icons.Default.Movie),
-                            DockDestination(NavTab.Series.id, NavTab.Series.label, Icons.Default.Tv),
-                            DockDestination(NavTab.MyList.id, NavTab.MyList.label, Icons.Default.Bookmark),
-                            DockDestination(NavTab.Search.id, NavTab.Search.label, Icons.Default.Search)
-                        ),
+                        destinations = dockDestinations,
                         selectedId = activeTab.id,
                         onSelect = { id ->
                             activeTab = NavTab.entries.firstOrNull { it.id == id } ?: NavTab.Home
@@ -315,43 +593,119 @@ fun ReelFinApp() {
         }
     }
 
-    if (showAccountDialog && activeSession != null) {
+    // Unified Sources, Mode Switcher & Account Dialog
+    if (showSettingsDialog) {
         AlertDialog(
-            onDismissRequest = { showAccountDialog = false },
+            onDismissRequest = { showSettingsDialog = false },
             containerColor = CarbonSurface,
             shape = RoundedCornerShape(22.dp),
-            title = { Text("Server Account", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Sources & Account", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(activeSession.serverName, color = CinemaAmber, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Text("Signed in as ${activeSession.username}", color = TextPrimary, fontSize = 13.sp)
-                    Text(activeSession.serverUrl, color = TextSecondary, fontSize = 12.sp)
-                    Spacer(Modifier.height(4.dp))
-                    Text("ReelFin v${BuildConfig.VERSION_NAME} · Hardware + FFmpeg Engine", color = TextMuted, fontSize = 11.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Active Source Mode", color = TextSecondary, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CarbonElevated)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AppSourceMode.entries.forEach { m ->
+                            val active = sourceMode == m
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (active) CinemaAmber else Color.Transparent)
+                                    .clickable {
+                                        sessionManager.saveSourceMode(m)
+                                        sourceMode = m
+                                        jellyfinSetupSkipped = false
+                                        if (m == AppSourceMode.JELLYFIN && activeTab == NavTab.Folders) {
+                                            activeTab = NavTab.Home
+                                        }
+                                        if ((m == AppSourceMode.SMB || m == AppSourceMode.BOTH) && smbShares.isEmpty()) {
+                                            smbSetupDismissed = false
+                                        }
+                                        showSettingsDialog = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (m) {
+                                        AppSourceMode.JELLYFIN -> "Jellyfin"
+                                        AppSourceMode.SMB -> "SMB"
+                                        AppSourceMode.BOTH -> "Both"
+                                    },
+                                    color = if (active) ObsidianBg else TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeSession != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text("Jellyfin: ${activeSession.serverName}", color = CinemaAmber, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("${activeSession.username} · ${activeSession.serverUrl}", color = TextSecondary, fontSize = 11.sp)
+                    }
+
+                    if (sourceMode == AppSourceMode.SMB || sourceMode == AppSourceMode.BOTH) {
+                        Text(
+                            text = "SMB Shares: ${smbShares.size} connected · ${indexedFolders.size} indexed folder(s)",
+                            color = TextPrimary,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+                    Text("ReelFin v${BuildConfig.VERSION_NAME} · Media3 + FFmpeg + SMB2/3", color = TextMuted, fontSize = 11.sp)
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    showAccountDialog = false
-                    sessionManager.clearSession()
-                    libraryItems = emptyList()
-                    resumeItems = emptyList()
-                    nextUpItems = emptyList()
-                    session = null
-                }) {
-                    Text("Sign Out", color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
+                if (activeSession != null) {
+                    TextButton(onClick = {
+                        showSettingsDialog = false
+                        sessionManager.clearSession()
+                        session = null
+                        if (sourceMode == AppSourceMode.JELLYFIN) {
+                            libraryItems = emptyList()
+                            resumeItems = emptyList()
+                            nextUpItems = emptyList()
+                        } else {
+                            refreshTrigger++
+                        }
+                    }) {
+                        Text("Sign Out Jellyfin", color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAccountDialog = false }) {
-                    Text("Keep Signed In", color = TextPrimary)
+                TextButton(onClick = { showSettingsDialog = false }) {
+                    Text("Done", color = TextPrimary)
                 }
             }
         )
     }
 }
 
-private suspend fun findNextEpisode(session: ServerSession, episode: JellyfinItem): JellyfinItem? {
+private fun UnifiedMediaItem.tmdbOrPathMatches(other: UnifiedMediaItem): Boolean {
+    return (smbRelativePath != null && smbRelativePath == other.smbRelativePath) ||
+        (smbSeriesKey != null && other.smbEpisodes.any { ep -> smbEpisodes.any { it.id == ep.id } })
+}
+
+private fun List<UnifiedMediaItem>.filterByOrigin(filter: SourceFilter): List<UnifiedMediaItem> {
+    return when (filter) {
+        SourceFilter.ALL -> this
+        SourceFilter.JELLYFIN -> filter { it.origin == MediaOrigin.JELLYFIN }
+        SourceFilter.SMB -> filter { it.origin == MediaOrigin.SMB }
+    }
+}
+
+private suspend fun findNextJellyfinEpisode(session: ServerSession, episode: JellyfinItem): UnifiedMediaItem? {
     val seriesId = episode.seriesId ?: return null
     return runCatching {
         val service = JellyfinClient.createService(session.serverUrl)
@@ -362,8 +716,29 @@ private suspend fun findNextEpisode(session: ServerSession, episode: JellyfinIte
             episode.seasonId
         ).items
         val idx = eps.indexOfFirst { it.id == episode.id }
-        if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
+        if (idx >= 0 && idx + 1 < eps.size) {
+            UnifiedMediaMapper.fromJellyfin(session, eps[idx + 1])
+        } else null
     }.getOrNull()
+}
+
+private suspend fun findNextSmbEpisode(
+    episode: UnifiedMediaItem,
+    smbDb: SmbCatalogDatabase,
+    shares: List<SmbShareConfig>
+): UnifiedMediaItem? {
+    val key = episode.smbSeriesKey ?: return null
+    return withContext(Dispatchers.IO) {
+        val sharesById = shares.associateBy { it.id }
+        val sorted = smbDb.getAllMediaItems()
+            .filter { it.seriesKey == key }
+            .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.fileName }))
+        val idx = sorted.indexOfFirst { it.id == episode.id }
+        if (idx >= 0 && idx + 1 < sorted.size) {
+            val next = sorted[idx + 1]
+            UnifiedMediaMapper.fromSmbRecord(next, sharesById[next.shareId])
+        } else null
+    }
 }
 
 @Composable
@@ -400,7 +775,7 @@ private fun ErrorEmptyState(
                         Text("Retry", fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(onClick = onSwitchServer, shape = RoundedCornerShape(12.dp)) {
-                        Text("Account", color = TextPrimary)
+                        Text("Sources", color = TextPrimary)
                     }
                 }
             }
@@ -410,82 +785,196 @@ private fun ErrorEmptyState(
 
 @Composable
 private fun HomeScreen(
-    session: ServerSession,
-    resumeItems: List<JellyfinItem>,
-    nextUpItems: List<JellyfinItem>,
-    libraryItems: List<JellyfinItem>,
-    onSelect: (JellyfinItem) -> Unit,
-    onPlay: (JellyfinItem) -> Unit,
+    hasBothSources: Boolean,
+    hasSmb: Boolean,
+    sourceFilter: SourceFilter,
+    onSourceFilterChange: (SourceFilter) -> Unit,
+    scrapeProgress: SmbScrapeProgress,
+    resumeItems: List<UnifiedMediaItem>,
+    nextUpItems: List<UnifiedMediaItem>,
+    libraryItems: List<UnifiedMediaItem>,
+    onSelect: (UnifiedMediaItem) -> Unit,
+    onPlay: (UnifiedMediaItem) -> Unit,
+    onOpenFolders: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAccount: () -> Unit
 ) {
     val featured = remember(libraryItems) { libraryItems.take(5) }
     val movies = remember(libraryItems) { libraryItems.filter { it.type == "Movie" } }
     val series = remember(libraryItems) { libraryItems.filter { it.type == "Series" } }
+    val favorites = remember(libraryItems) { libraryItems.filter { it.isFavorite } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 112.dp)
-        ) {
-            if (featured.isNotEmpty()) {
-                item {
-                    HeroCarousel(
-                        session = session,
-                        items = featured,
-                        onSelect = onSelect,
-                        onPlay = onPlay
-                    )
+        if (libraryItems.isEmpty() && resumeItems.isEmpty() && hasSmb) {
+            // Empty state for SMB mode when shares haven't been indexed yet
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 28.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Your SMB Library is Ready", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Open Folders to connect a NAS/PC share and tap \"Index & Scrape This Folder\" to populate Movies and TV Shows automatically.",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = onOpenFolders,
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Open SMB Folders", fontWeight = FontWeight.Bold)
                 }
             }
-
-            if (resumeItems.isNotEmpty()) {
-                item {
-                    SectionTitle("Continue Watching")
-                    LandscapeRow(session = session, items = resumeItems, onClick = onPlay)
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 112.dp)
+            ) {
+                if (featured.isNotEmpty()) {
+                    item {
+                        HeroCarousel(
+                            items = featured,
+                            onSelect = onSelect,
+                            onPlay = onPlay
+                        )
+                    }
+                } else {
+                    item { Spacer(Modifier.statusBarsPadding().height(64.dp)) }
                 }
-            }
 
-            if (nextUpItems.isNotEmpty()) {
-                item {
-                    SectionTitle("Next Up")
-                    LandscapeRow(session = session, items = nextUpItems, onClick = onPlay)
-                }
-            }
-
-            if (movies.isNotEmpty()) {
-                item {
-                    SectionTitle("Movies")
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        items(movies, key = { it.id }) { item ->
-                            ModernPosterCard(
-                                session = session,
-                                item = item,
-                                modifier = Modifier.width(132.dp),
-                                onClick = { onSelect(item) }
-                            )
+                // Clean segmented source switcher in Both mode
+                if (hasBothSources) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CarbonSurface)
+                                .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                                .padding(4.dp)
+                        ) {
+                            SourceFilter.entries.forEach { sf ->
+                                val active = sourceFilter == sf
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (active) CinemaAmber else Color.Transparent)
+                                        .clickable { onSourceFilterChange(sf) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = sf.label,
+                                        color = if (active) ObsidianBg else TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            if (series.isNotEmpty()) {
-                item {
-                    SectionTitle("Series")
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        items(series, key = { it.id }) { item ->
-                            ModernPosterCard(
-                                session = session,
-                                item = item,
-                                modifier = Modifier.width(132.dp),
-                                onClick = { onSelect(item) }
-                            )
+                if (scrapeProgress.isRunning) {
+                    item {
+                        Surface(
+                            color = CinemaAmber.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                CircularProgressIndicator(color = CinemaAmber, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Scraping SMB ${scrapeProgress.scannedCount}/${scrapeProgress.totalCount} · ${scrapeProgress.currentLabel}",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (resumeItems.isNotEmpty()) {
+                    item {
+                        SectionTitle("Continue Watching")
+                        LandscapeRow(items = resumeItems, onClick = onPlay)
+                    }
+                }
+
+                if (nextUpItems.isNotEmpty()) {
+                    item {
+                        SectionTitle("Next Up")
+                        LandscapeRow(items = nextUpItems, onClick = onPlay)
+                    }
+                }
+
+                if (movies.isNotEmpty()) {
+                    item {
+                        SectionTitle("Movies")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(movies, key = { it.id }) { item ->
+                                ModernPosterCard(
+                                    item = item,
+                                    modifier = Modifier.width(132.dp),
+                                    onClick = { onSelect(item) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (series.isNotEmpty()) {
+                    item {
+                        SectionTitle("Series")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(series, key = { it.id }) { item ->
+                                ModernPosterCard(
+                                    item = item,
+                                    modifier = Modifier.width(132.dp),
+                                    onClick = { onSelect(item) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (favorites.isNotEmpty() && hasSmb) {
+                    item {
+                        SectionTitle("My List")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(favorites, key = { "fav-${it.id}" }) { item ->
+                                ModernPosterCard(
+                                    item = item,
+                                    modifier = Modifier.width(132.dp),
+                                    onClick = { onSelect(item) }
+                                )
+                            }
                         }
                     }
                 }
@@ -516,7 +1005,7 @@ private fun HomeScreen(
                 )
                 GlassIconButton(
                     icon = Icons.Default.AccountCircle,
-                    contentDescription = "Server account",
+                    contentDescription = "Sources and account",
                     tint = CinemaAmber,
                     onClick = onOpenAccount
                 )
@@ -527,10 +1016,9 @@ private fun HomeScreen(
 
 @Composable
 private fun HeroCarousel(
-    session: ServerSession,
-    items: List<JellyfinItem>,
-    onSelect: (JellyfinItem) -> Unit,
-    onPlay: (JellyfinItem) -> Unit
+    items: List<UnifiedMediaItem>,
+    onSelect: (UnifiedMediaItem) -> Unit,
+    onPlay: (UnifiedMediaItem) -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
 
@@ -550,11 +1038,10 @@ private fun HeroCarousel(
                     .clickable { onSelect(item) }
             ) {
                 CinemaArtwork(
-                    url = JellyfinClient.backdropUrl(session, item),
+                    url = item.backdropUrl.ifBlank { item.posterUrl },
                     contentDescription = item.name,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Multi-stop cinema vignette
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -586,6 +1073,7 @@ private fun HeroCarousel(
                         item.productionYear?.toString(),
                         item.officialRating,
                         item.resolutionLabel,
+                        item.origin.label,
                         item.genres.take(2).joinToString(", ").ifBlank { null }
                     ).joinToString(" · ")
                     if (meta.isNotBlank()) {
@@ -634,7 +1122,6 @@ private fun HeroCarousel(
             }
         }
 
-        // Minimal pager indicator dots
         if (items.size > 1) {
             Row(
                 modifier = Modifier
@@ -660,11 +1147,10 @@ private fun HeroCarousel(
 @Composable
 private fun BrowseScreen(
     tab: NavTab,
-    session: ServerSession,
-    libraryItems: List<JellyfinItem>,
+    libraryItems: List<UnifiedMediaItem>,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
-    onSelect: (JellyfinItem) -> Unit,
+    onSelect: (UnifiedMediaItem) -> Unit,
     onOpenAccount: () -> Unit
 ) {
     var selectedGenre by remember(tab) { mutableStateOf("All") }
@@ -673,7 +1159,7 @@ private fun BrowseScreen(
         when (tab) {
             NavTab.Movies -> libraryItems.filter { it.type == "Movie" }
             NavTab.Series -> libraryItems.filter { it.type == "Series" }
-            NavTab.MyList -> libraryItems.filter { it.userData?.isFavorite == true }
+            NavTab.MyList -> libraryItems.filter { it.isFavorite }
             else -> libraryItems
         }
     }
@@ -711,7 +1197,7 @@ private fun BrowseScreen(
             )
             GlassIconButton(
                 icon = Icons.Default.AccountCircle,
-                contentDescription = "Server account",
+                contentDescription = "Sources and account",
                 tint = CinemaAmber,
                 onClick = onOpenAccount
             )
@@ -803,7 +1289,6 @@ private fun BrowseScreen(
             ) {
                 items(filtered, key = { it.id }) { item ->
                     ModernPosterCard(
-                        session = session,
                         item = item,
                         onClick = { onSelect(item) }
                     )
@@ -815,9 +1300,8 @@ private fun BrowseScreen(
 
 @Composable
 private fun LandscapeRow(
-    session: ServerSession,
-    items: List<JellyfinItem>,
-    onClick: (JellyfinItem) -> Unit
+    items: List<UnifiedMediaItem>,
+    onClick: (UnifiedMediaItem) -> Unit
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -837,7 +1321,7 @@ private fun LandscapeRow(
                         .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
                 ) {
                     CinemaArtwork(
-                        url = JellyfinClient.backdropUrl(session, item),
+                        url = item.backdropUrl.ifBlank { item.posterUrl },
                         contentDescription = item.name,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -850,7 +1334,6 @@ private fun LandscapeRow(
                                 )
                             )
                     )
-                    // Subtle play circle bottom-right
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -863,7 +1346,7 @@ private fun LandscapeRow(
                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = ObsidianBg, modifier = Modifier.size(20.dp))
                     }
 
-                    val pct = ((item.userData?.playedPercentage ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
+                    val pct = (item.playedPercentage / 100.0).toFloat().coerceIn(0f, 1f)
                     if (pct > 0.02f && pct < 0.96f) {
                         Box(
                             modifier = Modifier
@@ -894,7 +1377,8 @@ private fun LandscapeRow(
                     item.seriesName,
                     if (item.seasonNumber != null && item.episodeNumber != null) {
                         "S${item.seasonNumber} E${item.episodeNumber}"
-                    } else item.resolutionLabel
+                    } else item.resolutionLabel,
+                    item.origin.label
                 ).joinToString(" · ")
                 if (sub.isNotBlank()) {
                     Text(
@@ -922,8 +1406,7 @@ private fun SectionTitle(title: String) {
 
 @Composable
 private fun ModernPosterCard(
-    session: ServerSession,
-    item: JellyfinItem,
+    item: UnifiedMediaItem,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -936,11 +1419,11 @@ private fun ModernPosterCard(
                 .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
         ) {
             CinemaArtwork(
-                url = JellyfinClient.posterUrl(session, item),
+                url = item.posterUrl.ifBlank { item.backdropUrl },
                 contentDescription = item.name,
                 modifier = Modifier.fillMaxSize()
             )
-            if (item.userData?.played == true) {
+            if (item.isPlayed) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -979,36 +1462,52 @@ private fun ModernPosterCard(
 
 @Composable
 private fun DetailScreen(
-    session: ServerSession,
-    initialItem: JellyfinItem,
+    jellyfinSession: ServerSession?,
+    smbDb: SmbCatalogDatabase,
+    tmdbApiKey: String,
+    initialItem: UnifiedMediaItem,
     onBack: () -> Unit,
-    onPlay: (JellyfinItem, JellyfinItem?) -> Unit
+    onPlay: (UnifiedMediaItem, UnifiedMediaItem?) -> Unit,
+    onMetadataUpdated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val isSmb = initialItem.origin == MediaOrigin.SMB
+
     var item by remember(initialItem.id) { mutableStateOf(initialItem) }
-    var isFavorite by remember(initialItem.id) { mutableStateOf(initialItem.userData?.isFavorite == true) }
-    var isPlayed by remember(initialItem.id) { mutableStateOf(initialItem.userData?.played == true) }
-    var seasons by remember(initialItem.id) { mutableStateOf<List<JellyfinItem>>(emptyList()) }
-    var selectedSeasonId by remember(initialItem.id) { mutableStateOf<String?>(null) }
-    var episodes by remember(initialItem.id) { mutableStateOf<List<JellyfinItem>>(emptyList()) }
+    var isFavorite by remember(initialItem.id) { mutableStateOf(initialItem.isFavorite) }
+    var isPlayed by remember(initialItem.id) { mutableStateOf(initialItem.isPlayed) }
+    var seasons by remember(initialItem.id) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var selectedSeasonKey by remember(initialItem.id) { mutableStateOf<String?>(null) }
+    var episodes by remember(initialItem.id) { mutableStateOf<List<UnifiedMediaItem>>(initialItem.smbEpisodes) }
+    var showFixMatch by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialItem.id) {
-        val service = JellyfinClient.createService(session.serverUrl)
-        val auth = JellyfinClient.authHeader(session.deviceId, session.accessToken)
-        runCatching {
-            val full = service.getItemDetail(auth, session.userId, initialItem.id)
-            item = full
-            isFavorite = full.userData?.isFavorite == true
-            isPlayed = full.userData?.played == true
-        }
-        if (initialItem.type == "Series") {
+        if (!isSmb && jellyfinSession != null && initialItem.jellyfinItem != null) {
+            val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+            val auth = JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken)
             runCatching {
-                val fetchedSeasons = service.getSeriesSeasons(auth, initialItem.id, session.userId).items
-                seasons = fetchedSeasons
-                val firstSeasonId = fetchedSeasons.firstOrNull()?.id
-                selectedSeasonId = firstSeasonId
-                episodes = service.getSeriesEpisodes(auth, initialItem.id, session.userId, firstSeasonId).items
+                val full = service.getItemDetail(auth, jellyfinSession.userId, initialItem.jellyfinItem.id)
+                val mapped = UnifiedMediaMapper.fromJellyfin(jellyfinSession, full)
+                item = mapped
+                isFavorite = mapped.isFavorite
+                isPlayed = mapped.isPlayed
             }
+            if (initialItem.type == "Series") {
+                runCatching {
+                    val fetchedSeasons = service.getSeriesSeasons(auth, initialItem.jellyfinItem.id, jellyfinSession.userId).items
+                    seasons = fetchedSeasons.map { it.id to it.name }
+                    val firstId = fetchedSeasons.firstOrNull()?.id
+                    selectedSeasonKey = firstId
+                    episodes = service.getSeriesEpisodes(auth, initialItem.jellyfinItem.id, jellyfinSession.userId, firstId).items
+                        .map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
+                }
+            }
+        } else if (isSmb && initialItem.type == "Series") {
+            val seasonNums = initialItem.smbEpisodes.map { it.seasonNumber ?: 1 }.distinct().sorted()
+            seasons = seasonNums.map { it.toString() to "Season $it" }
+            val firstSeason = seasonNums.firstOrNull()?.toString()
+            selectedSeasonKey = firstSeason
+            episodes = initialItem.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == firstSeason }
         }
     }
 
@@ -1028,7 +1527,7 @@ private fun DetailScreen(
                         .height(340.dp)
                 ) {
                     CinemaArtwork(
-                        url = JellyfinClient.backdropUrl(session, item),
+                        url = item.backdropUrl.ifBlank { item.posterUrl },
                         contentDescription = item.name,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1061,6 +1560,7 @@ private fun DetailScreen(
                         item.productionYear?.toString(),
                         item.officialRating,
                         item.resolutionLabel,
+                        item.origin.label,
                         if (item.runtimeSeconds > 0 && item.type != "Series") "${item.runtimeSeconds / 60}m" else null,
                         item.communityRating?.let { "${String.format("%.1f", it)} / 10" },
                         item.genres.take(3).joinToString(", ").ifBlank { null }
@@ -1077,7 +1577,7 @@ private fun DetailScreen(
                     Spacer(Modifier.height(20.dp))
 
                     val primaryTarget = if (item.type == "Series") {
-                        episodes.firstOrNull { it.userData?.played != true } ?: episodes.firstOrNull() ?: item
+                        episodes.firstOrNull { !it.isPlayed } ?: episodes.firstOrNull() ?: item
                     } else item
                     val primaryNext = if (item.type == "Series") {
                         val idx = episodes.indexOfFirst { it.id == primaryTarget.id }
@@ -1122,12 +1622,20 @@ private fun DetailScreen(
                                 .bouncyClickable {
                                     val nextFav = !isFavorite
                                     isFavorite = nextFav
-                                    scope.launch {
-                                        runCatching {
-                                            val service = JellyfinClient.createService(session.serverUrl)
-                                            val auth = JellyfinClient.authHeader(session.deviceId, session.accessToken)
-                                            if (nextFav) service.addFavorite(auth, session.userId, item.id)
-                                            else service.removeFavorite(auth, session.userId, item.id)
+                                    scope.launch(Dispatchers.IO) {
+                                        if (isSmb) {
+                                            if (item.type == "Series" && item.smbSeriesKey != null) {
+                                                smbDb.setSeriesFavorite(item.smbSeriesKey!!, nextFav)
+                                            } else {
+                                                smbDb.setFavorite(item.id, nextFav)
+                                            }
+                                        } else if (jellyfinSession != null && item.jellyfinItem != null) {
+                                            runCatching {
+                                                val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                                                val auth = JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken)
+                                                if (nextFav) service.addFavorite(auth, jellyfinSession.userId, item.jellyfinItem!!.id)
+                                                else service.removeFavorite(auth, jellyfinSession.userId, item.jellyfinItem!!.id)
+                                            }
                                         }
                                     }
                                 }
@@ -1157,12 +1665,20 @@ private fun DetailScreen(
                                 .bouncyClickable {
                                     val nextPlayed = !isPlayed
                                     isPlayed = nextPlayed
-                                    scope.launch {
-                                        runCatching {
-                                            val service = JellyfinClient.createService(session.serverUrl)
-                                            val auth = JellyfinClient.authHeader(session.deviceId, session.accessToken)
-                                            if (nextPlayed) service.markPlayed(auth, session.userId, item.id)
-                                            else service.markUnplayed(auth, session.userId, item.id)
+                                    scope.launch(Dispatchers.IO) {
+                                        if (isSmb) {
+                                            if (item.type == "Series") {
+                                                item.smbEpisodes.forEach { ep -> smbDb.setWatched(ep.id, nextPlayed) }
+                                            } else {
+                                                smbDb.setWatched(item.id, nextPlayed)
+                                            }
+                                        } else if (jellyfinSession != null && item.jellyfinItem != null) {
+                                            runCatching {
+                                                val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                                                val auth = JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken)
+                                                if (nextPlayed) service.markPlayed(auth, jellyfinSession.userId, item.jellyfinItem!!.id)
+                                                else service.markUnplayed(auth, jellyfinSession.userId, item.jellyfinItem!!.id)
+                                            }
                                         }
                                     }
                                 }
@@ -1184,6 +1700,29 @@ private fun DetailScreen(
                         }
                     }
 
+                    // Nova-style manual TMDB "Fix Match" action for SMB items
+                    if (isSmb) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bouncyClickable { showFixMatch = true }
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 11.dp)
+                            ) {
+                                Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Fix Match (TMDB Scraper)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
                     if (!item.overview.isNullOrBlank()) {
                         Text(
                             text = item.overview!!,
@@ -1193,7 +1732,7 @@ private fun DetailScreen(
                         )
                     }
 
-                    val cast = item.people.orEmpty().take(8)
+                    val cast = item.cast.take(8)
                     if (cast.isNotEmpty()) {
                         Text(
                             text = "Cast & Crew",
@@ -1225,31 +1764,35 @@ private fun DetailScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(seasons, key = { it.id }) { season ->
-                            val isSelected = season.id == selectedSeasonId
+                        items(seasons, key = { it.first }) { (seasonKey, seasonLabel) ->
+                            val isSelected = seasonKey == selectedSeasonKey
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (isSelected) CinemaAmber else CarbonSurface)
                                     .border(1.dp, if (isSelected) CinemaAmber else HairlineBorder, RoundedCornerShape(12.dp))
                                     .clickable {
-                                        selectedSeasonId = season.id
-                                        scope.launch {
-                                            runCatching {
-                                                val service = JellyfinClient.createService(session.serverUrl)
-                                                episodes = service.getSeriesEpisodes(
-                                                    JellyfinClient.authHeader(session.deviceId, session.accessToken),
-                                                    item.id,
-                                                    session.userId,
-                                                    season.id
-                                                ).items
+                                        selectedSeasonKey = seasonKey
+                                        if (isSmb) {
+                                            episodes = item.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == seasonKey }
+                                        } else if (jellyfinSession != null && item.jellyfinItem != null) {
+                                            scope.launch {
+                                                runCatching {
+                                                    val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                                                    episodes = service.getSeriesEpisodes(
+                                                        JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
+                                                        item.jellyfinItem!!.id,
+                                                        jellyfinSession.userId,
+                                                        seasonKey
+                                                    ).items.map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
+                                                }
                                             }
                                         }
                                     }
                                     .padding(horizontal = 16.dp, vertical = 9.dp)
                             ) {
                                 Text(
-                                    text = season.name,
+                                    text = seasonLabel,
                                     color = if (isSelected) ObsidianBg else TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -1280,11 +1823,11 @@ private fun DetailScreen(
                                 .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
                         ) {
                             CinemaArtwork(
-                                url = JellyfinClient.backdropUrl(session, ep),
+                                url = ep.backdropUrl.ifBlank { ep.posterUrl },
                                 contentDescription = ep.name,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            val pct = ((ep.userData?.playedPercentage ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
+                            val pct = (ep.playedPercentage / 100.0).toFloat().coerceIn(0f, 1f)
                             if (pct > 0.02f && pct < 0.96f) {
                                 Box(
                                     modifier = Modifier
@@ -1328,7 +1871,6 @@ private fun DetailScreen(
             }
         }
 
-        // Floating glass back button over backdrop
         GlassIconButton(
             icon = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = "Back",
@@ -1339,11 +1881,37 @@ private fun DetailScreen(
                 .align(Alignment.TopStart)
         )
     }
+
+    if (showFixMatch && isSmb) {
+        FixMatchDialog(
+            initialQuery = item.name,
+            isTv = item.type == "Series",
+            tmdbApiKey = tmdbApiKey,
+            onDismiss = { showFixMatch = false },
+            onSelectCandidate = { candidate ->
+                showFixMatch = false
+                scope.launch {
+                    SmbLibraryScraper.applyManualTmdbMatch(
+                        tmdbApiKey = tmdbApiKey,
+                        candidate = candidate,
+                        isTv = item.type == "Series",
+                        targetRecord = item.smbRecord,
+                        targetSeriesKey = item.smbSeriesKey,
+                        db = smbDb
+                    )
+                    onMetadataUpdated()
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun ConnectServerScreen(
     sessionManager: SessionManager,
+    canSkipToSmb: Boolean,
+    onChangeMode: () -> Unit,
+    onSkipToSmb: () -> Unit,
     onConnected: (ServerSession) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -1398,13 +1966,21 @@ private fun ConnectServerScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        GlassIconButton(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "Change source mode",
+            onClick = onChangeMode,
+            modifier = Modifier
+                .padding(16.dp)
+                .align(Alignment.TopStart)
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            // Minimal Brand Mark
             Box(
                 modifier = Modifier
                     .size(52.dp)
@@ -1416,15 +1992,14 @@ private fun ConnectServerScreen(
                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(30.dp))
             }
             Spacer(Modifier.height(16.dp))
-            Text("ReelFin", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
+            Text("Connect Jellyfin", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
             Text(
-                text = "Connect your Jellyfin server. Your login stays saved securely on this device.",
+                text = "Sign in once to your Jellyfin server. Your credentials stay saved securely on this device.",
                 color = TextSecondary,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 6.dp, bottom = 24.dp)
             )
 
-            // Segmented Auth Switcher
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1568,6 +2143,16 @@ private fun ConnectServerScreen(
                     fontSize = 15.sp
                 )
             }
+
+            if (canSkipToSmb) {
+                Spacer(Modifier.height(10.dp))
+                TextButton(
+                    onClick = onSkipToSmb,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Skip for now & set up SMB Shares", color = TextSecondary, fontSize = 13.sp)
+                }
+            }
         }
     }
 }
@@ -1584,7 +2169,7 @@ private fun ModernTextField(
         onValueChange = onValueChange,
         placeholder = { Text(placeholder, color = TextMuted, fontSize = 14.sp) },
         singleLine = true,
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
         shape = RoundedCornerShape(14.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = CarbonSurface,

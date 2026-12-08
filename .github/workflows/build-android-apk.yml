@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       bump_type:
-        description: 'Version bump type (auto uses 0.2.0 baseline or increments patch)'
+        description: 'Version bump type (auto uses 0.3.0 baseline or increments minor: 0.3.0 -> 0.4.0 -> 0.5.0)'
         required: true
         default: 'auto'
         type: choice

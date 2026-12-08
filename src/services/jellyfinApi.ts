@@ -11,7 +11,7 @@ import type {
 } from '../types/jellyfin';
 
 const CLIENT_NAME = 'ReelFin';
-const CLIENT_VERSION = '0.2.0';
+const CLIENT_VERSION = '0.3.0';
 const DEVICE_NAME = 'Web Browser';
 const TICKS_PER_SECOND = 10_000_000;
 

@@ -4,10 +4,35 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import java.util.UUID
+
+enum class AppSourceMode(val key: String, val label: String) {
+    JELLYFIN("jellyfin", "Jellyfin"),
+    SMB("smb", "SMB Shares"),
+    BOTH("both", "Jellyfin + SMB");
+
+    companion object {
+        fun fromKey(raw: String?): AppSourceMode? = entries.firstOrNull { it.key == raw }
+    }
+}
+
+data class SmbShareConfig(
+    val id: String = UUID.randomUUID().toString(),
+    val displayName: String,
+    val host: String,
+    val shareName: String,
+    val port: Int = 445,
+    val username: String = "",
+    val password: String = "",
+    val domain: String = "",
+    val isGuest: Boolean = false
+)
 
 class SessionManager(context: Context) {
     private val appContext = context.applicationContext
+    private val gson = Gson()
 
     private val prefs: SharedPreferences by lazy {
         runCatching {
@@ -33,6 +58,25 @@ class SessionManager(context: Context) {
         prefs.edit().putString(KEY_DEVICE_ID, created).apply()
         return created
     }
+
+    // --- First-launch 3-way source mode (Jellyfin / SMB / Both) ---
+
+    fun loadSourceMode(): AppSourceMode? {
+        val saved = AppSourceMode.fromKey(prefs.getString(KEY_SOURCE_MODE, null))
+        if (saved != null) return saved
+        // Backward compatibility for existing upgraded users who already signed into Jellyfin
+        return if (loadSession() != null) AppSourceMode.JELLYFIN else null
+    }
+
+    fun saveSourceMode(mode: AppSourceMode) {
+        prefs.edit().putString(KEY_SOURCE_MODE, mode.key).apply()
+    }
+
+    fun clearSourceMode() {
+        prefs.edit().remove(KEY_SOURCE_MODE).apply()
+    }
+
+    // --- Jellyfin session ---
 
     fun saveSession(session: ServerSession) {
         prefs.edit()
@@ -78,7 +122,42 @@ class SessionManager(context: Context) {
 
     fun getLastUsername(): String = prefs.getString(KEY_LAST_USER, "") ?: ""
 
+    // --- Encrypted SMB share credentials ---
+
+    fun loadSmbShares(): List<SmbShareConfig> {
+        val raw = prefs.getString(KEY_SMB_SHARES, null) ?: return emptyList()
+        return runCatching {
+            val type = object : TypeToken<List<SmbShareConfig>>() {}.type
+            gson.fromJson<List<SmbShareConfig>>(raw, type) ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSmbShares(shares: List<SmbShareConfig>) {
+        prefs.edit().putString(KEY_SMB_SHARES, gson.toJson(shares)).apply()
+    }
+
+    fun upsertSmbShare(share: SmbShareConfig): List<SmbShareConfig> {
+        val updated = loadSmbShares().filterNot { it.id == share.id } + share
+        saveSmbShares(updated)
+        return updated
+    }
+
+    fun removeSmbShare(shareId: String): List<SmbShareConfig> {
+        val updated = loadSmbShares().filterNot { it.id == shareId }
+        saveSmbShares(updated)
+        return updated
+    }
+
+    // --- Encrypted TMDB API Key for Nova-style SMB scraping ---
+
+    fun getTmdbApiKey(): String = prefs.getString(KEY_TMDB_API_KEY, "")?.trim() ?: ""
+
+    fun saveTmdbApiKey(apiKey: String) {
+        prefs.edit().putString(KEY_TMDB_API_KEY, apiKey.trim()).apply()
+    }
+
     companion object {
+        private const val KEY_SOURCE_MODE = "app_source_mode"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_SERVER_NAME = "server_name"
         private const val KEY_USER_ID = "user_id"
@@ -87,5 +166,7 @@ class SessionManager(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_LAST_URL = "last_url"
         private const val KEY_LAST_USER = "last_user"
+        private const val KEY_SMB_SHARES = "smb_shares_json"
+        private const val KEY_TMDB_API_KEY = "tmdb_api_key"
     }
 }

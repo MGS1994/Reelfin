@@ -12,8 +12,8 @@ android {
         applicationId = "com.reelfin.android"
         minSdk = 26
         targetSdk = 35
-        val ciVersionName = (project.findProperty("reelfinVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.2.0"
-        val ciVersionCode = (project.findProperty("reelfinVersionCode") as? String)?.toIntOrNull() ?: 200
+        val ciVersionName = (project.findProperty("reelfinVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.3.0"
+        val ciVersionCode = (project.findProperty("reelfinVersionCode") as? String)?.toIntOrNull() ?: 300
         versionCode = ciVersionCode
         versionName = ciVersionName
 
@@ -50,6 +50,8 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 }
@@ -80,10 +82,15 @@ dependencies {
     implementation("androidx.media3:media3-common:$media3Version")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2")
 
-    // Jellyfin Networking + JSON
+    // Jellyfin + TMDB Networking + JSON
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Native SMB2/SMB3 Network Share Streaming (Nova-style NAS/PC playback)
+    implementation("com.hierynomus:smbj:0.15.0")
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.78.1")
+    implementation("org.slf4j:slf4j-nop:2.0.16")
 
     // High-performance image loading & disk/memory caching
     implementation("io.coil-kt:coil-compose:2.7.0")

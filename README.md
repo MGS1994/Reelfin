@@ -1,9 +1,9 @@
 <!-- AUTO_VERSION_START -->
-# ReelFin (v0.2.0)
+# ReelFin (v0.3.0)
 <!-- AUTO_VERSION_END -->
 
 <!-- AUTO_DESCRIPTION_START -->
-A modern, fluid **Jellyfin** cinema streaming client (**v0.2.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
+A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.3.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
 <!-- AUTO_DESCRIPTION_END -->
 
 ---
@@ -11,7 +11,7 @@ A modern, fluid **Jellyfin** cinema streaming client (**v0.2.0**) available as b
 ## Quick Download
 
 <!-- AUTO_DOWNLOAD_START -->
-- **Latest Android APK (v0.2.0)**: [Download ReelFin-v0.2.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.2.0/ReelFin-v0.2.0.apk)
+- **Latest Android APK (v0.3.0)**: [Download ReelFin-v0.3.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.3.0/ReelFin-v0.3.0.apk)
 - **All Releases & History**: [View GitHub Releases](https://github.com/MGS1994/Reelfin/releases)
 <!-- AUTO_DOWNLOAD_END -->
 
@@ -20,16 +20,12 @@ A modern, fluid **Jellyfin** cinema streaming client (**v0.2.0**) available as b
 ## Latest Release Notes
 
 <!-- AUTO_RELEASE_NOTES_START -->
-### v0.2.0 (2026-12-08)
-- feat(release): bump version to 0.2.0 and automate release workflow (`8fe3510`)
-- feat(player): upgrade HLS streaming capabilities and UI theme (`34e9e4d`)
-- ci(android): add automated APK release workflow (`95f6b61`)
-- chore: bump version to 0.1.0 across platforms and add README (`c580d82`)
-- feat: enhance player capabilities and update app metadata (`8bc25a7`)
-- feat(core): initialize ReelFin cinema streaming client (`1854233`)
-- Initial commit (`9381a15`)
+### v0.3.0
+- Added three-option first-launch setup (**Jellyfin Server**, **SMB Network Shares**, or **Both**) with in-app mode switching and unified library filtering.
+- Added Nova-style native **SMB2/SMB3** player & scraper with local Wi-Fi LAN discovery, raw folder browsing, local `.nfo`/artwork + **TMDB** scraping, **Fix Match**, auto-loaded `.srt`/`.ass`/`.vtt` subtitles, and local resume/watched tracking.
+- Updated automated GitHub Release publishing to auto-increment minor versions (`v0.3.0` → `v0.4.0` → `v0.5.0`...) on every push to `main`.
 
-_Latest update: feat(release): bump version to 0.2.0 and automate release workflow. See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---
@@ -37,15 +33,15 @@ _Latest update: feat(release): bump version to 0.2.0 and automate release workfl
 ## Features
 
 ### Native Android App (`android-app/`)
+- **Dual-Source Setup (Jellyfin, SMB, or Both)** — First-launch 3-option mode picker to use **Jellyfin**, **Nova-style SMB2/SMB3 Network Shares**, or **Both** unified in one library (switchable anytime in Settings).
+- **Nova-Style SMB2/SMB3 Player & Scraper** — Automatic local Wi-Fi network scan (NSD + LAN port-445) & manual share setup, raw folder browser, recursive folder indexing with local `.nfo`/artwork fallback + **TMDB** online poster/cast/episode scraping, manual **Fix Match**, auto-loaded `.srt`/`.ass`/`.ssa`/`.vtt` subtitles from SMB folders, and local SQLite resume/watched tracking.
 - **Modern Fluid Cinema UI** — True edge-to-edge transparent system bars, swipeable full-bleed hero carousel, floating translucent glass bottom dock, spring press physics, shimmer loading skeletons, and 150 MB Coil disk/memory artwork cache.
-- **Persistent Encrypted Login** — Sign in once with username/password or **Quick Connect**; credentials stay securely saved across app restarts via `EncryptedSharedPreferences`.
+- **Persistent Encrypted Login & Credentials** — Jellyfin tokens, SMB passwords, and optional TMDB API keys stay securely stored across restarts via `EncryptedSharedPreferences`.
 - **All-Codec Cinema Player (Media3 ExoPlayer + Jellyfin FFmpeg)**
   - Hardware acceleration + bundled FFmpeg decoder fallback for AC3, E-AC3, DTS, TrueHD, FLAC, Opus, Vorbis, HEVC, VP9, and AV1
-  - Instant zero-rebuffer embedded MKV/MP4 audio & subtitle track switching plus external WebVTT subtitles
-  - Automatic landscape immersive fullscreen with keep-screen-awake and frosted-glass controls
-  - **Double-tap** left/right to seek ±10 seconds and **vertical swipe gestures** for brightness (left) & volume (right)
-  - Slide-in frosted **Audio, Subtitles, Quality, Playback Speed (`0.5x`–`2.0x`), and Chapters** drawer
-  - **Screen Lock**, **Rotate**, **Fit / Zoom / Fill** aspect ratio, **Direct Play** with automatic **HLS transcode fallback**, **Up Next** card, and live watch-progress sync
+  - Direct seekable SMB2/SMB3 streaming (512 KB read-ahead buffer) and Jellyfin Direct Play + automatic HLS transcode fallback
+  - Instant zero-rebuffer embedded MKV/MP4 audio & subtitle track switching plus external WebVTT / SRT / ASS subtitles
+  - Automatic landscape immersive fullscreen with keep-screen-awake, frosted-glass controls, **double-tap ±10s**, **brightness/volume swipe gestures**, slide-in **Audio / Subtitles / Quality / Speed / Chapters** drawer, **Lock**, **Rotate**, **Fit / Zoom / Fill**, and **Up Next** card.
 - **Library Browsing** — Continue Watching, Next Up, Movies, Series with Season/Episode picker & Cast & Crew, Genre filters, My List (Favorites), Watched sync, and instant Search.
 - **Local LAN Support** — Connects directly to `http://192.168.x.x` Jellyfin servers on home Wi-Fi as well as `https://` remote servers.
 
@@ -59,10 +55,10 @@ _Latest update: feat(release): bump version to 0.2.0 and automate release workfl
 ## Automated Releases (CI/CD)
 
 Every push to `main` automatically runs `.github/workflows/build-android-apk.yml`:
-1. Computes the next semantic version (`v0.2.0` → `v0.2.1` → `v0.2.2`...) and monotonically increasing Android `versionCode`.
-2. Builds the versioned Android APK (`ReelFin-vX.Y.Z.apk`) with the live release version stamped into the app.
+1. Computes the next semantic minor version (`v0.3.0` → `v0.4.0` → `v0.5.0`...) and monotonically increasing Android `versionCode` (`300` → `400` → `500`...).
+2. Builds the versioned Android APK (`ReelFin-vX.Y.0.apk`) with the live release version stamped into the app.
 3. Generates commit-based release notes, updates `README.md` and `CHANGELOG.md` (committed with `[skip ci]` to prevent loops), and publishes a live **GitHub Release** with the APK attached.
-4. To jump to a new `minor` (e.g. `v0.3.0`) or `major` (e.g. `v1.0.0`) version, open **Actions → Build & Release ReelFin Android APK → Run workflow** and select the desired bump level.
+4. To trigger a custom `patch` or `major` (e.g. `v1.0.0`) release, open **Actions → Build & Release ReelFin Android APK → Run workflow** and select the desired bump level.
 5. *(Optional)* To also auto-update the GitHub repository's top-right **About** description on every release, add a Fine-Grained Personal Access Token with *Repository Administration: Read & Write* as a repository secret named `REPO_ADMIN_TOKEN`.
 
 ---

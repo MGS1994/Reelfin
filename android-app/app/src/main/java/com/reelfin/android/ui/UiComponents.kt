@@ -97,6 +97,24 @@ fun CinemaArtwork(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
+    if (url.isBlank()) {
+        Box(
+            modifier = modifier.background(
+                Brush.linearGradient(
+                    colors = listOf(CarbonElevated, CarbonSurface)
+                )
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = contentDescription.take(2).uppercase(),
+                color = TextMuted,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        return
+    }
     val context = LocalContext.current
     val request = remember(url) {
         ImageRequest.Builder(context)
