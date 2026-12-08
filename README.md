@@ -2,6 +2,11 @@
 # ReelFin (v0.3.0)
 <!-- AUTO_VERSION_END -->
 
+[![Latest Release](https://img.shields.io/github/v/release/MGS1994/Reelfin?style=flat-square&color=f59e0b&label=Release)](https://github.com/MGS1994/Reelfin/releases/latest)
+[![Android APK Build](https://img.shields.io/github/actions/workflow/status/MGS1994/Reelfin/build-android-apk.yml?branch=main&style=flat-square&label=Android%20APK)](https://github.com/MGS1994/Reelfin/actions/workflows/build-android-apk.yml)
+![Android](https://img.shields.io/badge/Android-8.0%2B%20%7C%20Kotlin%20%7C%20Media3-3ddc84?style=flat-square&logo=android&logoColor=white)
+![Web PWA](https://img.shields.io/badge/Web%20%2F%20PWA-React%20%7C%20Tailwind%20%7C%20HLS.js-38bdf8?style=flat-square&logo=react&logoColor=white)
+
 <!-- AUTO_DESCRIPTION_START -->
 A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.3.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
 <!-- AUTO_DESCRIPTION_END -->
@@ -30,6 +35,33 @@ _See [CHANGELOG.md](CHANGELOG.md) for full release history._
 
 ---
 
+## Quick-Start Guide (Jellyfin, SMB & TMDB)
+
+### 1. Choose Your Source Mode
+On first launch, choose how you want to stream in ReelFin:
+- **Jellyfin Server** — Stream from your self-hosted Jellyfin server with watch sync.
+- **SMB Network Shares** — Stream directly from Windows PCs, NAS boxes, or Samba shares with Nova-style poster scraping and raw folder browsing.
+- **Both (Jellyfin + SMB)** — Combine both libraries into one unified cinema home screen with quick `All / Jellyfin / SMB` filtering.
+
+You can switch modes or add/remove sources anytime from the top-right **Account / Sources** icon.
+
+### 2. Connect a Jellyfin Server
+1. Enter your local LAN URL (e.g. `http://192.168.1.10:8096`) or remote `https://` address.
+2. Sign in with your username/password or switch to **Quick Connect** to approve from another logged-in Jellyfin device.
+
+### 3. Connect SMB Shares & Scrape Your Library (Nova-Style)
+1. Open the **Folders** tab (or complete the SMB setup screen on first launch).
+2. Tap **Scan LAN** to auto-discover Windows PCs and NAS devices on your Wi-Fi, or tap **+** to enter a host/IP, share name (e.g. `Movies` or `Media`), and login (or enable **Guest / Anonymous**).
+3. Tap a connected share to browse folders and play any video directly—adjacent `.srt`, `.ass`, `.ssa`, and `.vtt` subtitles (including `Subs/` subfolders) load automatically.
+4. To populate the scraped **Movies** and **Series** shelves with posters and episode tracking, open a folder and tap **Index & Scrape This Folder** (`Auto-Detect`, `Movies Only`, or `TV Shows Only`).
+
+### 4. Enable Optional Free TMDB Scraping
+- Local `.nfo` metadata files and folder artwork (`poster.jpg`, `folder.jpg`, `fanart.jpg`) work automatically with zero setup.
+- For automatic online posters, backdrops, ratings, cast, and episode titles, create a free **TMDB v3 API key** at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api), tap the **Key** icon in the **Folders** tab, paste your key, and tap **Rescan All**.
+- If any movie or TV show matches the wrong title, open its detail screen and tap **Fix Match (TMDB Scraper)** to pick the exact match.
+
+---
+
 ## Features
 
 ### Native Android App (`android-app/`)
@@ -43,7 +75,7 @@ _See [CHANGELOG.md](CHANGELOG.md) for full release history._
   - Instant zero-rebuffer embedded MKV/MP4 audio & subtitle track switching plus external WebVTT / SRT / ASS subtitles
   - Automatic landscape immersive fullscreen with keep-screen-awake, frosted-glass controls, **double-tap ±10s**, **brightness/volume swipe gestures**, slide-in **Audio / Subtitles / Quality / Speed / Chapters** drawer, **Lock**, **Rotate**, **Fit / Zoom / Fill**, and **Up Next** card.
 - **Library Browsing** — Continue Watching, Next Up, Movies, Series with Season/Episode picker & Cast & Crew, Genre filters, My List (Favorites), Watched sync, and instant Search.
-- **Local LAN Support** — Connects directly to `http://192.168.x.x` Jellyfin servers on home Wi-Fi as well as `https://` remote servers.
+- **Local LAN Support** — Connects directly to `http://192.168.x.x` Jellyfin servers and SMB shares on home Wi-Fi as well as `https://` remote servers.
 
 ### Web & PWA Client (`src/`)
 - Installable Progressive Web App with offline UI caching and mobile bottom navigation.
@@ -81,5 +113,6 @@ Open `http://localhost:3000` in your browser, or run `npm run build` for a produ
 
 ## Privacy & Security
 
-- ReelFin communicates **directly** with your self-hosted Jellyfin server—no third-party proxy or telemetry servers are used.
-- On Android, session tokens are stored locally using `EncryptedSharedPreferences`. On the web client, session tokens remain in browser memory for the active tab.
+- **Direct Local & Server Connections**: ReelFin communicates **directly** with your Jellyfin server and local LAN SMB shares—no third-party proxy, cloud relay, or telemetry servers are used.
+- **Encrypted On-Device Credentials**: On Android, Jellyfin session tokens, SMB share passwords, and optional TMDB API keys are stored locally using `EncryptedSharedPreferences`. On the web client, session tokens remain in browser memory for the active tab.
+- **Local SMB Catalog & Optional TMDB Lookups**: Scraped SMB metadata, cached folder artwork, and SMB resume/watched progress are stored solely in an on-device SQLite database. Online metadata requests to `api.themoviedb.org` occur only if you choose to add a TMDB API key.

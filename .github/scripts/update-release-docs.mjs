@@ -140,19 +140,19 @@ const latestHighlight =
     ? commits[0].subject.replace(/\s+/g, ' ').slice(0, 120)
     : 'Modern fluid cinema UI & Media3 all-codec FFmpeg playback';
 
-const repoDescription = `ReelFin ${tagName} — Modern Jellyfin Android & Web cinema client with all-codec FFmpeg playback`;
+const repoDescription = `ReelFin ${tagName} — Modern Jellyfin & Nova-style SMB2/SMB3 Android & Web cinema client with all-codec FFmpeg playback`;
 
 const releaseNotesLines = [
   `## ReelFin ${tagName}`,
   '',
-  `A modern, fluid **Jellyfin** cinema streaming client for Android & Web featuring hardware + FFmpeg all-codec playback (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1) and persistent encrypted login.`,
+  `A modern, fluid **Jellyfin** & **Nova-style SMB2/SMB3** cinema streaming client for Android & Web featuring hardware + FFmpeg all-codec playback (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1), TMDB + local NFO scraping, auto-loaded SMB subtitles, and persistent encrypted credentials.`,
   '',
   `### What's Changed`,
   ...bulletLines,
   '',
   `### Android APK Download & Upgrade`,
   `- Download **\`${apkName}\`** from the **Assets** section below.`,
-  `- Tap the APK on your Android device to install or upgrade directly over your existing ReelFin install (your saved Jellyfin login stays intact).`,
+  `- Tap the APK on your Android device to install or upgrade directly over your existing ReelFin install (your saved Jellyfin login, SMB shares, TMDB key, and watch progress stay intact).`,
 ];
 
 if (latestTag) {
@@ -177,7 +177,7 @@ updatedReadme = replaceMarkerBlock(
 updatedReadme = replaceMarkerBlock(
   updatedReadme,
   'AUTO_DESCRIPTION',
-  `A modern, fluid **Jellyfin** cinema streaming client (**${tagName}**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).`
+  `A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**${tagName}**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).`
 );
 
 updatedReadme = replaceMarkerBlock(

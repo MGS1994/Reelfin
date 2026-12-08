@@ -126,6 +126,7 @@ object SmbClientManager {
             } finally {
                 runCatching { client.close() }
             }
+            Unit
         }
     }
 
