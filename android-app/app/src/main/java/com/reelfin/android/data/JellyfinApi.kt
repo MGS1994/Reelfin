@@ -209,14 +209,14 @@ object JellyfinClient {
     fun hlsStreamUrl(
         session: ServerSession,
         item: JellyfinItem,
-        maxBitrate: Int = 12_000_000,
+        maxBitrate: Int = 14_000_000,
         audioStreamIndex: Int? = null
     ): String {
         val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         val encodedDevice = Uri.encode(session.deviceId)
         val audioParam = if (audioStreamIndex != null) "&AudioStreamIndex=$audioStreamIndex" else ""
-        return "${session.serverUrl}/Videos/${item.id}/master.m3u8?MediaSourceId=$sourceId&VideoCodec=h264&AudioCodec=aac&MaxStreamingBitrate=$maxBitrate&DeviceId=$encodedDevice$audioParam&api_key=$encodedToken"
+        return "${session.serverUrl}/Videos/${item.id}/master.m3u8?MediaSourceId=$sourceId&VideoCodec=hevc,h264,vp9,av1&AudioCodec=aac,mp3,opus&TranscodingMaxAudioChannels=6&SegmentContainer=mp4&MaxStreamingBitrate=$maxBitrate&DeviceId=$encodedDevice$audioParam&api_key=$encodedToken"
     }
 
     fun subtitleVttUrl(
