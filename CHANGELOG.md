@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.4.0 (2026-12-08)
+
+- feat(smb): replace TMDB API key with zero-key metadata scraper (`0b7f169`)
+
 ## v0.3.0 (2026-12-08)
 
 - docs: update README and release documentation for SMB support (`99cf3e8`)
