@@ -2025,7 +2025,7 @@ private fun BrowseScreen(
                 LibrarySortOption.NEWEST -> matched.sortedByDescending { it.dateAddedMs }
                 LibrarySortOption.TITLE_AZ -> matched.sortedBy { it.name.lowercase() }
                 LibrarySortOption.YEAR_DESC -> matched.sortedByDescending { it.productionYear ?: 0 }
-                LibrarySortOption.RATING_DESC -> matched.sortedByDescending { it.communityRating ?: 0.0 }
+                LibrarySortOption.RATING_DESC -> matched.sortedByDescending { it.communityRating ?: 0f }
                 LibrarySortOption.UNWATCHED -> matched.sortedByDescending { it.dateAddedMs }
             }
         } else {
