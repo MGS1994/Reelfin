@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.12.0 (2026-12-09)
+
+- feat(player): upgrade media3 data source to use okhttp and improve stream handling (`b4a2463`)
+
 ## v0.11.0 (2026-12-09)
 
 - feat(playback): add direct play preferences and media source info (`97a0690`)
