@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.16.0 (2026-12-09)
+
+- fix(ui): update color palette and improve back navigation (`390bb6f`)
+
 ## v0.15.0 (2026-12-09)
 
 - feat(ui): improve keyboard handling and focus navigation (`2207685`)
