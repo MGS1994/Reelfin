@@ -85,7 +85,8 @@ interface JellyfinService {
     suspend fun getSeriesSeasons(
         @Header("Authorization") authHeader: String,
         @Path("seriesId") seriesId: String,
-        @Query("UserId") userId: String
+        @Query("UserId") userId: String,
+        @Query("Fields") fields: String = "Overview,ImageTags"
     ): ItemsResponse
 
     @GET("Shows/{seriesId}/Episodes")
@@ -94,7 +95,7 @@ interface JellyfinService {
         @Path("seriesId") seriesId: String,
         @Query("UserId") userId: String,
         @Query("SeasonId") seasonId: String? = null,
-        @Query("Fields") fields: String = "Overview,MediaSources,Chapters"
+        @Query("Fields") fields: String = "Overview,MediaSources,Chapters,Genres,ImageTags"
     ): ItemsResponse
 
     @POST("Users/{userId}/FavoriteItems/{itemId}")
@@ -213,7 +214,7 @@ object JellyfinClient {
     }
 
     fun directStreamUrl(session: ServerSession, item: JellyfinItem): String {
-        val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
+        val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         return "${session.serverUrl}/Videos/${item.id}/stream?static=true&MediaSourceId=$sourceId&api_key=$encodedToken"
     }
@@ -224,7 +225,7 @@ object JellyfinClient {
         maxBitrate: Int = 14_000_000,
         audioStreamIndex: Int? = null
     ): String {
-        val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
+        val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         val encodedDevice = Uri.encode(session.deviceId)
         val audioParam = if (audioStreamIndex != null) "&AudioStreamIndex=$audioStreamIndex" else ""
@@ -236,7 +237,7 @@ object JellyfinClient {
         item: JellyfinItem,
         subtitleIndex: Int
     ): String {
-        val sourceId = Uri.encode(item.primaryMediaSource?.id ?: item.id)
+        val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         return "${session.serverUrl}/Videos/${item.id}/$sourceId/Subtitles/$subtitleIndex/Stream.vtt?api_key=$encodedToken"
     }

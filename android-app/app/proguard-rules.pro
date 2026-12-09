@@ -22,9 +22,11 @@
 # Keep FileProvider for in-app APK updater
 -keep class androidx.core.content.FileProvider { *; }
 
-# Keep Media3 ExoPlayer & Jellyfin FFmpeg JNI native methods & reflection-loaded renderers
+# Keep Media3 ExoPlayer, HLS/DASH reflection factories & Jellyfin FFmpeg JNI native methods
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
 -keep class org.jellyfin.media3.** { *; }
+-keep class androidx.media3.exoplayer.hls.** { *; }
+-keep class androidx.media3.exoplayer.dash.** { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }

@@ -3,10 +3,14 @@ package com.reelfin.android.data
 import com.google.gson.annotations.SerializedName
 
 data class PublicSystemInfo(
-    @SerializedName("ServerName") val serverName: String = "Jellyfin Server",
-    @SerializedName("Version") val version: String = "10.x",
-    @SerializedName("Id") val id: String = ""
-)
+    @SerializedName("ServerName") private val rawServerName: String? = null,
+    @SerializedName("Version") private val rawVersion: String? = null,
+    @SerializedName("Id") private val rawId: String? = null
+) {
+    val serverName: String get() = rawServerName?.takeIf { it.isNotBlank() } ?: "Jellyfin Server"
+    val version: String get() = rawVersion?.takeIf { it.isNotBlank() } ?: "10.x"
+    val id: String get() = rawId.orEmpty()
+}
 
 data class AuthRequest(
     @SerializedName("Username") val username: String,
@@ -24,29 +28,37 @@ data class JellyfinUser(
 )
 
 data class QuickConnectResult(
-    @SerializedName("Secret") val secret: String = "",
-    @SerializedName("Code") val code: String = "",
+    @SerializedName("Secret") private val rawSecret: String? = null,
+    @SerializedName("Code") private val rawCode: String? = null,
     @SerializedName("Authenticated") val authenticated: Boolean = false
-)
+) {
+    val secret: String get() = rawSecret.orEmpty()
+    val code: String get() = rawCode.orEmpty()
+}
 
 data class QuickConnectAuthRequest(
     @SerializedName("Secret") val secret: String
 )
 
 data class ItemsResponse(
-    @SerializedName("Items") val items: List<JellyfinItem> = emptyList()
-)
+    @SerializedName("Items") private val rawItems: List<JellyfinItem>? = null
+) {
+    val items: List<JellyfinItem> get() = rawItems.orEmpty()
+}
 
 data class MediaSourceInfo(
-    @SerializedName("Id") val id: String = "",
+    @SerializedName("Id") private val rawId: String? = null,
     @SerializedName("Bitrate") val bitrate: Long? = null,
     @SerializedName("Container") val container: String? = null,
-    @SerializedName("MediaStreams") val mediaStreams: List<MediaStreamInfo> = emptyList()
-)
+    @SerializedName("MediaStreams") private val rawMediaStreams: List<MediaStreamInfo>? = null
+) {
+    val id: String get() = rawId.orEmpty()
+    val mediaStreams: List<MediaStreamInfo> get() = rawMediaStreams.orEmpty()
+}
 
 data class MediaStreamInfo(
     @SerializedName("Index") val index: Int = 0,
-    @SerializedName("Type") val type: String = "",
+    @SerializedName("Type") private val rawType: String? = null,
     @SerializedName("DisplayTitle") val displayTitle: String? = null,
     @SerializedName("Language") val language: String? = null,
     @SerializedName("Codec") val codec: String? = null,
@@ -59,7 +71,9 @@ data class MediaStreamInfo(
     @SerializedName("AudioSpatialFormat") val audioSpatialFormat: String? = null,
     @SerializedName("IsDefault") val isDefault: Boolean = false,
     @SerializedName("IsTextSubtitleStream") val isTextSubtitleStream: Boolean = true
-)
+) {
+    val type: String get() = rawType.orEmpty()
+}
 
 data class ChapterInfo(
     @SerializedName("Name") val name: String? = null,
@@ -76,16 +90,16 @@ data class PersonInfo(
 )
 
 data class JellyfinItem(
-    @SerializedName("Id") val id: String,
-    @SerializedName("Name") val name: String,
-    @SerializedName("Type") val type: String = "Movie",
+    @SerializedName("Id") private val rawId: String? = null,
+    @SerializedName("Name") private val rawName: String? = null,
+    @SerializedName("Type") private val rawType: String? = null,
     @SerializedName("Overview") val overview: String? = null,
     @SerializedName("Taglines") val taglines: List<String>? = null,
     @SerializedName("ProductionYear") val productionYear: Int? = null,
     @SerializedName("OfficialRating") val officialRating: String? = null,
     @SerializedName("CommunityRating") val communityRating: Float? = null,
     @SerializedName("RunTimeTicks") val runTimeTicks: Long? = null,
-    @SerializedName("Genres") val genres: List<String> = emptyList(),
+    @SerializedName("Genres") private val rawGenres: List<String>? = null,
     @SerializedName("SeriesId") val seriesId: String? = null,
     @SerializedName("SeriesName") val seriesName: String? = null,
     @SerializedName("SeasonId") val seasonId: String? = null,
@@ -102,6 +116,11 @@ data class JellyfinItem(
     @SerializedName("People") val people: List<PersonInfo>? = null,
     @SerializedName("UserData") val userData: UserItemData? = null
 ) {
+    val id: String get() = rawId.orEmpty()
+    val name: String get() = rawName?.takeIf { it.isNotBlank() } ?: "Untitled"
+    val type: String get() = rawType?.takeIf { it.isNotBlank() } ?: "Movie"
+    val genres: List<String> get() = rawGenres.orEmpty()
+
     val runtimeSeconds: Long
         get() = (runTimeTicks ?: 0L) / 10_000_000L
 

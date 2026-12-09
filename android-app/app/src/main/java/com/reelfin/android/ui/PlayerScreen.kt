@@ -696,7 +696,7 @@ fun PlayerScreen(
                     JellyfinClient.authHeader(sess.deviceId, sess.accessToken),
                     PlaybackProgressPayload(
                         itemId = currentJf.id,
-                        mediaSourceId = currentJf.primaryMediaSource?.id ?: currentJf.id,
+                        mediaSourceId = currentJf.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: currentJf.id,
                         positionTicks = resumeTarget * 10_000L,
                         isPaused = false,
                         playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
@@ -794,7 +794,7 @@ fun PlayerScreen(
                             JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
                             PlaybackProgressPayload(
                                 itemId = currentJf.id,
-                                mediaSourceId = currentJf.primaryMediaSource?.id ?: currentJf.id,
+                                mediaSourceId = currentJf.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: currentJf.id,
                                 positionTicks = curPos * 10_000L,
                                 isPaused = !exoPlayer.isPlaying,
                                 playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"
@@ -1046,7 +1046,7 @@ fun PlayerScreen(
                             JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
                             PlaybackProgressPayload(
                                 itemId = currentJf.id,
-                                mediaSourceId = currentJf.primaryMediaSource?.id ?: currentJf.id,
+                                mediaSourceId = currentJf.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: currentJf.id,
                                 positionTicks = finalPos * 10_000L,
                                 isPaused = true,
                                 playMethod = if (streamProfile.isHls) "Transcode" else "DirectStream"

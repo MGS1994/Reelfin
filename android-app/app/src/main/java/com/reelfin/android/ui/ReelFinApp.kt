@@ -325,39 +325,42 @@ fun ReelFinApp() {
 
     fun startPlayback(target: UnifiedMediaItem, explicitNext: UnifiedMediaItem? = null) {
         scope.launch {
-            if (target.origin == MediaOrigin.SMB) {
-                if (target.type == "Series") {
-                    val eps = target.smbEpisodes
-                    val firstToPlay = eps.firstOrNull { !it.isPlayed } ?: eps.firstOrNull()
-                    if (firstToPlay != null) {
-                        val idx = eps.indexOfFirst { it.id == firstToPlay.id }
-                        val nextEp = if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
-                        activePlayback = ActivePlayback(firstToPlay, nextEp)
+            runCatching {
+                if (target.origin == MediaOrigin.SMB) {
+                    if (target.type == "Series") {
+                        val eps = target.smbEpisodes
+                        val firstToPlay = eps.firstOrNull { !it.isPlayed } ?: eps.firstOrNull()
+                        if (firstToPlay != null) {
+                            val idx = eps.indexOfFirst { it.id == firstToPlay.id }
+                            val nextEp = if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
+                            activePlayback = ActivePlayback(firstToPlay, nextEp)
+                        }
+                    } else {
+                        val nextEp = explicitNext ?: findNextSmbEpisode(target, smbDb, smbShares)
+                        activePlayback = ActivePlayback(target, nextEp)
                     }
                 } else {
-                    val nextEp = explicitNext ?: findNextSmbEpisode(target, smbDb, smbShares)
-                    activePlayback = ActivePlayback(target, nextEp)
-                }
-            } else {
-                val sess = activeSession ?: return@launch
-                val jf = target.jellyfinItem ?: return@launch
-                if (jf.type == "Series") {
-                    val service = JellyfinClient.createService(sess.serverUrl)
-                    val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
-                    val eps = runCatching {
-                        service.getSeriesEpisodes(auth, jf.id, sess.userId).items
-                    }.getOrDefault(emptyList())
-                    val firstToPlay = eps.firstOrNull { it.userData?.played != true } ?: eps.firstOrNull()
-                    if (firstToPlay != null) {
-                        val idx = eps.indexOfFirst { it.id == firstToPlay.id }
-                        val nextEp = if (idx >= 0 && idx + 1 < eps.size) {
-                            UnifiedMediaMapper.fromJellyfin(sess, eps[idx + 1])
-                        } else null
-                        activePlayback = ActivePlayback(UnifiedMediaMapper.fromJellyfin(sess, firstToPlay), nextEp)
+                    val sess = activeSession ?: return@runCatching
+                    val jf = target.jellyfinItem ?: return@runCatching
+                    if (jf.type == "Series") {
+                        val service = JellyfinClient.createService(sess.serverUrl)
+                        val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
+                        val allEps = service.getSeriesEpisodes(auth, jf.id, sess.userId).items
+                        // Prefer regular episodes (season > 0) over Specials (season 0) when starting a series
+                        val regularEps = allEps.filter { (it.seasonNumber ?: 1) > 0 }
+                        val pool = regularEps.ifEmpty { allEps }
+                        val firstToPlay = pool.firstOrNull { it.userData?.played != true } ?: pool.firstOrNull()
+                        if (firstToPlay != null) {
+                            val idx = pool.indexOfFirst { it.id == firstToPlay.id }
+                            val nextEp = if (idx >= 0 && idx + 1 < pool.size) {
+                                UnifiedMediaMapper.fromJellyfin(sess, pool[idx + 1])
+                            } else null
+                            activePlayback = ActivePlayback(UnifiedMediaMapper.fromJellyfin(sess, firstToPlay), nextEp)
+                        }
+                    } else {
+                        val nextEp = explicitNext ?: findNextJellyfinEpisode(sess, jf)
+                        activePlayback = ActivePlayback(target, nextEp)
                     }
-                } else {
-                    val nextEp = explicitNext ?: findNextJellyfinEpisode(sess, jf)
-                    activePlayback = ActivePlayback(target, nextEp)
                 }
             }
         }
@@ -1776,45 +1779,97 @@ private fun DetailScreen(
     var seasons by remember(initialItem.id) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selectedSeasonKey by remember(initialItem.id) { mutableStateOf<String?>(null) }
     var episodes by remember(initialItem.id) { mutableStateOf<List<UnifiedMediaItem>>(initialItem.smbEpisodes) }
+    var isLoadingEpisodes by remember(initialItem.id) {
+        mutableStateOf(!isSmb && initialItem.type == "Series")
+    }
+    var episodesError by remember(initialItem.id) { mutableStateOf<String?>(null) }
+    var episodesReloadTick by remember(initialItem.id) { mutableIntStateOf(0) }
     var showFixMatch by remember { mutableStateOf(false) }
 
-    LaunchedEffect(initialItem.id) {
+    fun inheritTechSpecsFrom(eps: List<UnifiedMediaItem>) {
+        val epSpec = eps.firstOrNull {
+            !it.resolutionLabel.isNullOrBlank() || !it.hdrLabel.isNullOrBlank() || !it.audioLabel.isNullOrBlank()
+        } ?: return
+        if (item.resolutionLabel.isNullOrBlank() || item.hdrLabel.isNullOrBlank() || item.audioLabel.isNullOrBlank()) {
+            item = item.copy(
+                resolutionLabel = item.resolutionLabel ?: epSpec.resolutionLabel,
+                hdrLabel = item.hdrLabel ?: epSpec.hdrLabel,
+                audioLabel = item.audioLabel ?: epSpec.audioLabel
+            )
+        }
+    }
+
+    LaunchedEffect(initialItem.id, episodesReloadTick) {
         if (!isSmb && jellyfinSession != null && initialItem.jellyfinItem != null) {
             val service = JellyfinClient.createService(jellyfinSession.serverUrl)
             val auth = JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken)
-            runCatching {
-                val full = service.getItemDetail(auth, jellyfinSession.userId, initialItem.jellyfinItem.id)
-                val mapped = UnifiedMediaMapper.fromJellyfin(jellyfinSession, full)
-                item = mapped
-                isFavorite = mapped.isFavorite
-                isPlayed = mapped.isPlayed
+            if (episodesReloadTick == 0) {
+                runCatching {
+                    val full = service.getItemDetail(auth, jellyfinSession.userId, initialItem.jellyfinItem.id)
+                    val mapped = UnifiedMediaMapper.fromJellyfin(jellyfinSession, full)
+                    item = mapped
+                    isFavorite = mapped.isFavorite
+                    isPlayed = mapped.isPlayed
+                }
             }
             if (initialItem.type == "Series") {
+                isLoadingEpisodes = true
+                episodesError = null
                 runCatching {
-                    val fetchedSeasons = service.getSeriesSeasons(auth, initialItem.jellyfinItem.id, jellyfinSession.userId).items
+                    val fetchedSeasons = runCatching {
+                        service.getSeriesSeasons(auth, initialItem.jellyfinItem.id, jellyfinSession.userId).items
+                    }.getOrDefault(emptyList())
                     seasons = fetchedSeasons.map { it.id to it.name }
-                    val firstId = fetchedSeasons.firstOrNull()?.id
-                    selectedSeasonKey = firstId
-                    val fetchedEps = service.getSeriesEpisodes(auth, initialItem.jellyfinItem.id, jellyfinSession.userId, firstId).items
-                        .map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
-                    episodes = fetchedEps
-                    // Inherit video/HDR/audio specs onto Series detail from episodes when series header omits MediaSources
-                    val epSpec = fetchedEps.firstOrNull { !it.resolutionLabel.isNullOrBlank() || !it.audioLabel.isNullOrBlank() }
-                    if (epSpec != null && (item.resolutionLabel.isNullOrBlank() || item.audioLabel.isNullOrBlank())) {
-                        item = item.copy(
-                            resolutionLabel = item.resolutionLabel ?: epSpec.resolutionLabel,
-                            hdrLabel = item.hdrLabel ?: epSpec.hdrLabel,
-                            audioLabel = item.audioLabel ?: epSpec.audioLabel
-                        )
+
+                    // Prefer Season 1 (first regular season > 0, not Specials) by default
+                    val defaultSeason = fetchedSeasons.firstOrNull { it.episodeNumber == 1 }
+                        ?: fetchedSeasons.firstOrNull {
+                            val num = it.episodeNumber
+                            (num != null && num > 0) && !it.name.equals("Specials", ignoreCase = true)
+                        }
+                        ?: fetchedSeasons.firstOrNull()
+
+                    val targetSeasonId = selectedSeasonKey?.takeIf { key ->
+                        fetchedSeasons.any { it.id == key }
+                    } ?: defaultSeason?.id
+                    selectedSeasonKey = targetSeasonId
+
+                    var fetchedEps = service.getSeriesEpisodes(
+                        auth,
+                        initialItem.jellyfinItem.id,
+                        jellyfinSession.userId,
+                        targetSeasonId
+                    ).items.map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
+
+                    // Flat anime/folder fallback: if season filter returned empty, query all series episodes
+                    if (fetchedEps.isEmpty() && targetSeasonId != null) {
+                        val allSeriesEps = service.getSeriesEpisodes(
+                            auth,
+                            initialItem.jellyfinItem.id,
+                            jellyfinSession.userId,
+                            null
+                        ).items.map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
+                        if (allSeriesEps.isNotEmpty()) {
+                            fetchedEps = allSeriesEps
+                        }
                     }
+
+                    episodes = fetchedEps
+                    inheritTechSpecsFrom(fetchedEps)
+                }.onFailure { err ->
+                    episodesError = err.message?.takeIf { it.isNotBlank() } ?: "Could not load episodes from Jellyfin."
                 }
+                isLoadingEpisodes = false
             }
         } else if (isSmb && initialItem.type == "Series") {
             val seasonNums = initialItem.smbEpisodes.map { it.seasonNumber ?: 1 }.distinct().sorted()
-            seasons = seasonNums.map { it.toString() to "Season $it" }
-            val firstSeason = seasonNums.firstOrNull()?.toString()
-            selectedSeasonKey = firstSeason
-            episodes = initialItem.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == firstSeason }
+            seasons = seasonNums.map { num ->
+                num.toString() to if (num == 0) "Specials" else "Season $num"
+            }
+            val defaultSeason = (seasonNums.firstOrNull { it > 0 } ?: seasonNums.firstOrNull())?.toString()
+            selectedSeasonKey = defaultSeason
+            episodes = initialItem.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == defaultSeason }
+            isLoadingEpisodes = false
         }
     }
 
@@ -1921,34 +1976,61 @@ private fun DetailScreen(
 
                     Spacer(Modifier.height(18.dp))
 
-                    val primaryTarget = if (item.type == "Series") {
-                        episodes.firstOrNull { !it.isPlayed } ?: episodes.firstOrNull() ?: item
-                    } else item
-                    val primaryNext = if (item.type == "Series") {
-                        val idx = episodes.indexOfFirst { it.id == primaryTarget.id }
+                    val primaryEpisode = if (item.type == "Series") {
+                        episodes.firstOrNull { !it.isPlayed } ?: episodes.firstOrNull()
+                    } else null
+                    val primaryTarget = primaryEpisode ?: item
+                    val primaryNext = if (item.type == "Series" && primaryEpisode != null) {
+                        val idx = episodes.indexOfFirst { it.id == primaryEpisode.id }
                         if (idx >= 0 && idx + 1 < episodes.size) episodes[idx + 1] else null
                     } else null
 
+                    val playButtonLabel = when {
+                        item.type == "Series" && isLoadingEpisodes && episodes.isEmpty() -> "Loading Episodes..."
+                        item.type == "Series" && episodesError != null && episodes.isEmpty() -> "Retry Loading Episodes"
+                        item.type == "Series" && primaryEpisode != null -> {
+                            val prefix = if (!primaryEpisode.isPlayed && primaryEpisode.playbackPositionSeconds > 15) "Resume" else "Play"
+                            "$prefix S${primaryEpisode.seasonNumber ?: 1} E${primaryEpisode.episodeNumber ?: 1}"
+                        }
+                        item.type == "Series" -> "Play S1 E1"
+                        !isPlayed && item.playbackPositionSeconds > 15 -> "Resume Playback"
+                        else -> "Play Now"
+                    }
+
                     Surface(
-                        color = CinemaAmber,
+                        color = if (item.type == "Series" && isLoadingEpisodes && episodes.isEmpty()) {
+                            CinemaAmber.copy(alpha = 0.65f)
+                        } else CinemaAmber,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .bouncyClickable { onPlay(primaryTarget, primaryNext) }
+                            .bouncyClickable {
+                                when {
+                                    item.type == "Series" && isLoadingEpisodes && episodes.isEmpty() -> Unit
+                                    item.type == "Series" && episodesError != null && episodes.isEmpty() -> {
+                                        episodesReloadTick++
+                                    }
+                                    else -> onPlay(primaryTarget, primaryNext)
+                                }
+                            }
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(vertical = 15.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = ObsidianBg, modifier = Modifier.size(22.dp))
+                            if (item.type == "Series" && isLoadingEpisodes && episodes.isEmpty()) {
+                                CircularProgressIndicator(
+                                    color = ObsidianBg,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = ObsidianBg, modifier = Modifier.size(22.dp))
+                            }
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (item.type == "Series") {
-                                    "Play S${primaryTarget.seasonNumber ?: 1} E${primaryTarget.episodeNumber ?: 1}"
-                                } else if (!isPlayed && item.playbackPositionSeconds > 15) {
-                                    "Resume Playback"
-                                } else "Play Now",
+                                text = playButtonLabel,
                                 color = ObsidianBg,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
@@ -2109,7 +2191,7 @@ private fun DetailScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(seasons, key = { it.first }) { (seasonKey, seasonLabel) ->
+                        items(seasons, key = { it.first.ifBlank { it.second } }) { (seasonKey, seasonLabel) ->
                             val isSelected = seasonKey == selectedSeasonKey
                             Box(
                                 modifier = Modifier
@@ -2122,15 +2204,23 @@ private fun DetailScreen(
                                             episodes = item.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == seasonKey }
                                         } else if (jellyfinSession != null && item.jellyfinItem != null) {
                                             scope.launch {
+                                                isLoadingEpisodes = true
+                                                episodesError = null
                                                 runCatching {
                                                     val service = JellyfinClient.createService(jellyfinSession.serverUrl)
-                                                    episodes = service.getSeriesEpisodes(
+                                                    val fetched = service.getSeriesEpisodes(
                                                         JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
                                                         item.jellyfinItem!!.id,
                                                         jellyfinSession.userId,
                                                         seasonKey
                                                     ).items.map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
+                                                    episodes = fetched
+                                                    inheritTechSpecsFrom(fetched)
+                                                }.onFailure { err ->
+                                                    episodesError = err.message?.takeIf { it.isNotBlank() }
+                                                        ?: "Could not load season episodes."
                                                 }
+                                                isLoadingEpisodes = false
                                             }
                                         }
                                     }
@@ -2148,67 +2238,211 @@ private fun DetailScreen(
                 }
             }
 
-            if (episodes.isNotEmpty()) {
+            if (item.type == "Series") {
                 item { SectionTitle("Episodes") }
-                items(episodes.indices.toList(), key = { episodes[it].id }) { idx ->
-                    val ep = episodes[idx]
-                    val nextEp = if (idx + 1 < episodes.size) episodes[idx + 1] else null
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bouncyClickable(scaleDown = 0.97f) { onPlay(ep, nextEp) }
-                            .padding(horizontal = 20.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+
+                if (isLoadingEpisodes) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
-                                .width(136.dp)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
                         ) {
-                            CinemaArtwork(
-                                url = ep.backdropUrl.ifBlank { ep.posterUrl },
-                                contentDescription = ep.name,
-                                modifier = Modifier.fillMaxSize()
+                            CircularProgressIndicator(
+                                color = CinemaAmber,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(20.dp)
                             )
-                            val pct = (ep.playedPercentage / 100.0).toFloat().coerceIn(0f, 1f)
-                            if (pct > 0.02f && pct < 0.96f) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .background(Color.White.copy(alpha = 0.2f))
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(pct)
-                                            .height(3.dp)
-                                            .background(CinemaAmber)
+                            Text(
+                                text = "Loading episodes...",
+                                color = TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                } else if (episodesError != null) {
+                    item {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Could not load episodes",
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
+                                    Text(
+                                        text = episodesError!!,
+                                        color = TextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Button(
+                                    onClick = { episodesReloadTick++ },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${ep.episodeNumber ?: ""}. ${ep.name}".trimStart('.', ' '),
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!ep.overview.isNullOrBlank()) {
-                                Text(
-                                    text = ep.overview!!,
-                                    color = TextSecondary,
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 3.dp)
+                    }
+                } else if (episodes.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No episodes found for this season.",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                        )
+                    }
+                } else {
+                    items(episodes.indices.toList(), key = { idx -> "${episodes[idx].id}-$idx" }) { idx ->
+                        val ep = episodes[idx]
+                        val nextEp = if (idx + 1 < episodes.size) episodes[idx + 1] else null
+                        val runtimeMin = if (ep.runtimeSeconds >= 60L) "${ep.runtimeSeconds / 60L}m" else null
+                        val epBadges = listOfNotNull(
+                            ep.resolutionLabel?.let { it to it.equals("4K", ignoreCase = true) },
+                            ep.hdrLabel?.let {
+                                (if (it == "Dolby Vision") "DV" else it) to true
+                            },
+                            ep.audioLabel?.let {
+                                it to (it.contains("Dolby", ignoreCase = true) || it.contains("DTS", ignoreCase = true) || it.contains("TrueHD", ignoreCase = true))
+                            }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bouncyClickable(scaleDown = 0.97f) { onPlay(ep, nextEp) }
+                                .padding(horizontal = 20.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(136.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                            ) {
+                                CinemaArtwork(
+                                    url = ep.backdropUrl.ifBlank { ep.posterUrl },
+                                    contentDescription = ep.name,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                                if (ep.isPlayed) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(ObsidianBg.copy(alpha = 0.82f))
+                                            .border(1.dp, CinemaAmber.copy(alpha = 0.5f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Watched",
+                                            tint = CinemaAmber,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                                val pct = (ep.playedPercentage / 100.0).toFloat().coerceIn(0f, 1f)
+                                if (pct > 0.02f && pct < 0.96f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .background(Color.White.copy(alpha = 0.2f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(pct)
+                                                .height(3.dp)
+                                                .background(CinemaAmber)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${ep.episodeNumber ?: ""}. ${ep.name}".trimStart('.', ' '),
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (runtimeMin != null || epBadges.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .horizontalScroll(rememberScrollState())
+                                    ) {
+                                        if (runtimeMin != null) {
+                                            Text(
+                                                text = runtimeMin,
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        epBadges.forEach { (badgeText, highlighted) ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(
+                                                        if (highlighted) CinemaAmber.copy(alpha = 0.14f) else CarbonElevated
+                                                    )
+                                                    .border(
+                                                        0.75.dp,
+                                                        if (highlighted) CinemaAmber.copy(alpha = 0.48f) else HairlineBorder,
+                                                        RoundedCornerShape(5.dp)
+                                                    )
+                                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = badgeText,
+                                                    color = if (highlighted) CinemaAmber else TextSecondary,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!ep.overview.isNullOrBlank()) {
+                                    Text(
+                                        text = ep.overview!!,
+                                        color = TextSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }

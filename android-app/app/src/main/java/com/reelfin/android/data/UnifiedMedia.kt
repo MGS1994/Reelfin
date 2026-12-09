@@ -48,13 +48,49 @@ data class UnifiedMediaItem(
 
 object UnifiedMediaMapper {
 
+    private val BR_TAG_REGEX = Regex("""<\s*br\s*/?\s*>""", RegexOption.IGNORE_CASE)
+    private val BLOCK_END_REGEX = Regex("""<\s*/\s*(p|div)\s*>""", RegexOption.IGNORE_CASE)
+    private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+    private val MULTI_NEWLINE_REGEX = Regex("""\n{3,}""")
+
+    fun sanitizeOverview(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw
+            .replace("\r\n", "\n")
+            .replace(BR_TAG_REGEX, "\n")
+            .replace(BLOCK_END_REGEX, "\n\n")
+            .replace(HTML_TAG_REGEX, "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace(MULTI_NEWLINE_REGEX, "\n\n")
+            .lines()
+            .joinToString("\n") { it.trimEnd() }
+            .trim()
+        return cleaned.takeIf { it.isNotBlank() }
+    }
+
     fun fromJellyfin(session: ServerSession, item: JellyfinItem): UnifiedMediaItem {
+        val safeCast = item.people.orEmpty().mapNotNull { person ->
+            val rawName: String? = person.name
+            val safeName = rawName?.trim().orEmpty()
+            if (safeName.isBlank()) null else PersonInfo(
+                id = person.id,
+                name = safeName,
+                role = person.role,
+                type = person.type
+            )
+        }
         return UnifiedMediaItem(
             id = "jf:${item.id}",
             origin = MediaOrigin.JELLYFIN,
             name = item.name,
             type = item.type,
-            overview = item.overview,
+            overview = sanitizeOverview(item.overview),
             productionYear = item.productionYear,
             officialRating = item.officialRating,
             communityRating = item.communityRating,
@@ -74,7 +110,7 @@ object UnifiedMediaMapper {
             posterUrl = JellyfinClient.posterUrl(session, item),
             backdropUrl = JellyfinClient.backdropUrl(session, item),
             logoUrl = JellyfinClient.logoUrl(session, item),
-            cast = item.people.orEmpty(),
+            cast = safeCast,
             jellyfinItem = item
         )
     }
@@ -89,7 +125,7 @@ object UnifiedMediaMapper {
             origin = MediaOrigin.SMB,
             name = record.title,
             type = record.mediaType,
-            overview = record.overview,
+            overview = sanitizeOverview(record.overview),
             productionYear = record.year,
             communityRating = record.rating,
             runtimeSeconds = record.durationMs / 1000L,
