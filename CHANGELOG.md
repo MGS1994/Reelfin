@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.11.0 (2026-12-09)
+
+- feat(playback): add direct play preferences and media source info (`97a0690`)
+
 ## v0.10.0 (2026-12-09)
 
 - fix(ui): fix sorting type for community rating (`1d9d8e4`)
