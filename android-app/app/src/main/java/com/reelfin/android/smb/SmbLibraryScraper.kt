@@ -197,6 +197,8 @@ object SmbLibraryScraper {
                                 backdropUrl = backdropUrl ?: posterUrl,
                                 logoUrl = logoUrl,
                                 resolution = parsed.resolution,
+                                hdrFormat = parsed.hdrFormat,
+                                audioFormat = parsed.audioFormat,
                                 tmdbId = nfo?.tmdbId,
                                 matchSource = matchSource,
                                 updatedMs = System.currentTimeMillis()

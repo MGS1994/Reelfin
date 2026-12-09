@@ -21,8 +21,8 @@ import java.util.EnumSet
 import kotlin.math.min
 
 /**
- * Custom seekable Media3 DataSource streaming raw MKV/MP4/AVI/TS media over SMB2/SMB3
- * with a 512 KB read-ahead buffer for smooth scrubbing and instant FFmpeg all-codec playback.
+ * Resilient seekable Media3 DataSource streaming raw MKV/MP4/AVI/TS media over SMB2/SMB3
+ * with a 1 MB read-ahead buffer and automatic transparent reconnect on transient Wi-Fi/NAS hiccups.
  */
 @UnstableApi
 class SmbDataSource(
@@ -42,41 +42,45 @@ class SmbDataSource(
     private var bytesRemaining: Long = 0L
     private var opened: Boolean = false
 
-    // 512 KB read-ahead buffer to minimize SMB round-trips during playback & MKV header seeks
-    private val readBuffer = ByteArray(512 * 1024)
+    // 1 MB read-ahead buffer to sustain 4K HDR / TrueHD / Atmos remux streams over Wi-Fi
+    private val readBuffer = ByteArray(1024 * 1024)
     private var bufferStartOffset: Long = -1L
     private var bufferValidLength: Int = 0
+
+    private fun openHandle() {
+        closeHandlesOnly()
+        val safePath = SmbClientManager.sanitizeRelativePath(relativePath)
+        val smbClient = SmbClientManager.createClient()
+        client = smbClient
+
+        val conn = smbClient.connect(share.host.trim(), share.port)
+        connection = conn
+
+        val sess = conn.authenticate(SmbClientManager.buildAuth(share))
+        session = sess
+
+        val ds = sess.connectShare(share.shareName.trim()) as? DiskShare
+            ?: throw IOException("SMB share '${share.shareName}' is not accessible as a disk share.")
+        diskShare = ds
+
+        val file = ds.openFile(
+            safePath,
+            EnumSet.of(AccessMask.GENERIC_READ),
+            null,
+            EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+            SMB2CreateDisposition.FILE_OPEN,
+            null
+        )
+        smbFile = file
+        fileSize = file.getFileInformation(FileStandardInformation::class.java).endOfFile
+    }
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         transferInitializing(dataSpec)
 
         try {
-            val safePath = SmbClientManager.sanitizeRelativePath(relativePath)
-            val smbClient = SmbClientManager.createClient()
-            client = smbClient
-
-            val conn = smbClient.connect(share.host.trim(), share.port)
-            connection = conn
-
-            val sess = conn.authenticate(SmbClientManager.buildAuth(share))
-            session = sess
-
-            val ds = sess.connectShare(share.shareName.trim()) as? DiskShare
-                ?: throw IOException("SMB share '${share.shareName}' is not accessible as a disk share.")
-            diskShare = ds
-
-            val file = ds.openFile(
-                safePath,
-                EnumSet.of(AccessMask.GENERIC_READ),
-                null,
-                EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
-                SMB2CreateDisposition.FILE_OPEN,
-                null
-            )
-            smbFile = file
-
-            fileSize = file.getFileInformation(FileStandardInformation::class.java).endOfFile
+            openHandle()
             if (dataSpec.position > fileSize) {
                 throw IOException("Requested SMB seek offset ${dataSpec.position} exceeds file size $fileSize")
             }
@@ -104,10 +108,9 @@ class SmbDataSource(
         if (length == 0) return 0
         if (bytesRemaining <= 0L) return C.RESULT_END_OF_INPUT
 
-        val file = smbFile ?: throw IOException("SMB file handle is not open.")
         val toRead = min(length.toLong(), bytesRemaining).toInt()
 
-        // Serve from read-ahead buffer if currentPosition lies inside cached window
+        // Serve directly from 1 MB read-ahead buffer if currentPosition lies inside cached window
         if (bufferStartOffset >= 0L &&
             currentPosition >= bufferStartOffset &&
             currentPosition < bufferStartOffset + bufferValidLength
@@ -122,16 +125,33 @@ class SmbDataSource(
             return copyLen
         }
 
-        // Refill read-ahead buffer at currentPosition
+        // Refill read-ahead buffer at currentPosition with automatic reconnect on transient SMB errors
         val chunkMax = min(readBuffer.size.toLong(), fileSize - currentPosition).toInt()
         if (chunkMax <= 0) return C.RESULT_END_OF_INPUT
 
-        val filled = try {
-            file.read(readBuffer, currentPosition, 0, chunkMax)
-        } catch (e: Exception) {
-            throw IOException("SMB read error at offset $currentPosition: ${e.message}", e)
+        var filled = -1
+        var lastError: Exception? = null
+        for (attempt in 0..2) {
+            try {
+                val file = smbFile ?: run {
+                    openHandle()
+                    smbFile!!
+                }
+                filled = file.read(readBuffer, currentPosition, 0, chunkMax)
+                lastError = null
+                break
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt < 2) {
+                    runCatching { Thread.sleep(250L * (attempt + 1)) }
+                    runCatching { openHandle() }
+                }
+            }
         }
 
+        if (lastError != null) {
+            throw IOException("SMB read error at offset $currentPosition: ${lastError.message}", lastError)
+        }
         if (filled <= 0) return C.RESULT_END_OF_INPUT
 
         bufferStartOffset = currentPosition
@@ -147,8 +167,7 @@ class SmbDataSource(
 
     override fun getUri(): Uri? = uri
 
-    override fun close() {
-        uri = null
+    private fun closeHandlesOnly() {
         runCatching { smbFile?.close() }
         smbFile = null
         runCatching { diskShare?.close() }
@@ -161,6 +180,11 @@ class SmbDataSource(
         client = null
         bufferStartOffset = -1L
         bufferValidLength = 0
+    }
+
+    override fun close() {
+        uri = null
+        closeHandlesOnly()
         if (opened) {
             opened = false
             transferEnded()

@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -63,6 +66,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -92,8 +96,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reelfin.android.BuildConfig
+import com.reelfin.android.data.AppReleaseInfo
 import com.reelfin.android.data.AppSourceMode
+import com.reelfin.android.data.AppUpdater
 import com.reelfin.android.data.AuthRequest
+import com.reelfin.android.data.InstallLaunchStatus
 import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.data.JellyfinItem
 import com.reelfin.android.data.MediaOrigin
@@ -103,6 +110,7 @@ import com.reelfin.android.data.SessionManager
 import com.reelfin.android.data.SmbShareConfig
 import com.reelfin.android.data.UnifiedMediaItem
 import com.reelfin.android.data.UnifiedMediaMapper
+import com.reelfin.android.data.UpdateDownloadProgress
 import com.reelfin.android.smb.IndexedSmbFolder
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbLibraryScraper
@@ -178,6 +186,22 @@ fun ReelFinApp() {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var scrapeProgress by remember { mutableStateOf(SmbScrapeProgress()) }
     var hasAutoBackfilled by remember { mutableStateOf(false) }
+
+    // In-app automatic updater state
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatusNote by remember { mutableStateOf<String?>(null) }
+    var updateProgress by remember { mutableStateOf(UpdateDownloadProgress()) }
+    var needsInstallPermissionPrompt by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val latest = AppUpdater.checkForUpdate()
+        if (latest != null) {
+            availableUpdate = latest
+            showUpdateDialog = true
+        }
+    }
 
     val activeSession = session
     val activeMode = sourceMode
@@ -673,7 +697,74 @@ fun ReelFinApp() {
                         )
                     }
 
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        color = CarbonElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (availableUpdate != null) CinemaAmber.copy(alpha = 0.5f) else HairlineBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !checkingUpdate) {
+                                if (availableUpdate != null) {
+                                    showSettingsDialog = false
+                                    showUpdateDialog = true
+                                } else {
+                                    scope.launch {
+                                        checkingUpdate = true
+                                        updateStatusNote = null
+                                        val found = AppUpdater.checkForUpdate()
+                                        checkingUpdate = false
+                                        if (found != null) {
+                                            availableUpdate = found
+                                            showSettingsDialog = false
+                                            showUpdateDialog = true
+                                        } else {
+                                            updateStatusNote = "ReelFin v${BuildConfig.VERSION_NAME} is up to date."
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = CinemaAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = when {
+                                            checkingUpdate -> "Checking for updates..."
+                                            availableUpdate != null -> "Update Ready (${availableUpdate!!.tagName})"
+                                            else -> "Check for Updates"
+                                        },
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = updateStatusNote ?: "Current: v${BuildConfig.VERSION_NAME}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            if (checkingUpdate) {
+                                CircularProgressIndicator(color = CinemaAmber, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+
                     Text("ReelFin v${BuildConfig.VERSION_NAME} · Media3 + FFmpeg + SMB2/3", color = TextMuted, fontSize = 11.sp)
                 }
             },
@@ -698,6 +789,119 @@ fun ReelFinApp() {
             dismissButton = {
                 TextButton(onClick = { showSettingsDialog = false }) {
                     Text("Done", color = TextPrimary)
+                }
+            }
+        )
+    }
+
+    // In-App Automatic Update Dialog
+    if (showUpdateDialog && availableUpdate != null) {
+        val rel = availableUpdate!!
+        val sizeMb = if (rel.apkSizeBytes > 0L) String.format("%.1f MB", rel.apkSizeBytes / (1024f * 1024f)) else ""
+        AlertDialog(
+            onDismissRequest = {
+                if (!updateProgress.isDownloading) showUpdateDialog = false
+            },
+            containerColor = CarbonSurface,
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Update Available · ${rel.tagName}", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = listOfNotNull("Current: v${BuildConfig.VERSION_NAME}", sizeMb.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        color = CinemaAmber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = rel.releaseNotes.take(420),
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    if (updateProgress.isDownloading) {
+                        val dlMb = updateProgress.downloadedBytes / (1024f * 1024f)
+                        val totMb = updateProgress.totalBytes.coerceAtLeast(1L) / (1024f * 1024f)
+                        LinearProgressIndicator(
+                            progress = { updateProgress.fraction.coerceIn(0f, 1f) },
+                            color = CinemaAmber,
+                            trackColor = CarbonElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                        Text(
+                            text = String.format("Downloading %.0f%% (%.1f / %.1f MB)...", updateProgress.fraction * 100f, dlMb, totMb),
+                            color = TextPrimary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (needsInstallPermissionPrompt) {
+                        Text(
+                            text = "Enable \"Allow from this source\" for ReelFin in Android Settings, then return and tap Install Now.",
+                            color = CinemaAmber,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (updateProgress.error != null) {
+                        Text(
+                            text = updateProgress.error!!,
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !updateProgress.isDownloading,
+                    onClick = {
+                        val readyFile = updateProgress.downloadedFile
+                        if (readyFile != null && readyFile.exists()) {
+                            val status = AppUpdater.launchApkInstaller(context, readyFile)
+                            needsInstallPermissionPrompt = status == InstallLaunchStatus.NEEDS_INSTALL_PERMISSION
+                            if (status == InstallLaunchStatus.LAUNCHED) {
+                                showUpdateDialog = false
+                            }
+                        } else {
+                            needsInstallPermissionPrompt = false
+                            scope.launch {
+                                val file = AppUpdater.downloadApk(context, rel) { prog ->
+                                    updateProgress = prog
+                                }
+                                if (file != null) {
+                                    val status = AppUpdater.launchApkInstaller(context, file)
+                                    needsInstallPermissionPrompt = status == InstallLaunchStatus.NEEDS_INSTALL_PERMISSION
+                                    if (status == InstallLaunchStatus.LAUNCHED) {
+                                        showUpdateDialog = false
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    val label = when {
+                        updateProgress.isDownloading -> "Downloading..."
+                        updateProgress.downloadedFile != null -> "Install Now"
+                        else -> "Update Now"
+                    }
+                    Text(label, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                if (!updateProgress.isDownloading) {
+                    TextButton(onClick = { showUpdateDialog = false }) {
+                        Text("Later", color = TextSecondary)
+                    }
                 }
             }
         )
@@ -1464,6 +1668,58 @@ private fun ModernPosterCard(
                 contentDescription = item.name,
                 modifier = Modifier.fillMaxSize()
             )
+            // Top-left crisp Quality & HDR overlay badges on both Movies & Series
+            if (!item.resolutionLabel.isNullOrBlank() || !item.hdrLabel.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (!item.resolutionLabel.isNullOrBlank()) {
+                        val is4k = item.resolutionLabel.equals("4K", ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (is4k) CinemaAmber else ObsidianBg.copy(alpha = 0.84f))
+                                .border(
+                                    0.75.dp,
+                                    if (is4k) CinemaAmber else Color.White.copy(alpha = 0.16f),
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = item.resolutionLabel,
+                                color = if (is4k) ObsidianBg else Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    if (!item.hdrLabel.isNullOrBlank()) {
+                        val shortHdr = when (item.hdrLabel) {
+                            "Dolby Vision" -> "DV"
+                            else -> item.hdrLabel
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ObsidianBg.copy(alpha = 0.84f))
+                                .border(0.75.dp, CinemaAmber.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = shortHdr,
+                                color = CinemaAmber,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             if (item.isPlayed) {
                 Box(
                     modifier = Modifier
@@ -1492,11 +1748,12 @@ private fun ModernPosterCard(
             text = listOfNotNull(
                 item.productionYear?.toString(),
                 item.communityRating?.let { String.format("%.1f", it) },
-                item.resolutionLabel
+                item.audioLabel
             ).joinToString(" · "),
             color = TextSecondary,
             fontSize = 11.sp,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1538,8 +1795,18 @@ private fun DetailScreen(
                     seasons = fetchedSeasons.map { it.id to it.name }
                     val firstId = fetchedSeasons.firstOrNull()?.id
                     selectedSeasonKey = firstId
-                    episodes = service.getSeriesEpisodes(auth, initialItem.jellyfinItem.id, jellyfinSession.userId, firstId).items
+                    val fetchedEps = service.getSeriesEpisodes(auth, initialItem.jellyfinItem.id, jellyfinSession.userId, firstId).items
                         .map { UnifiedMediaMapper.fromJellyfin(jellyfinSession, it) }
+                    episodes = fetchedEps
+                    // Inherit video/HDR/audio specs onto Series detail from episodes when series header omits MediaSources
+                    val epSpec = fetchedEps.firstOrNull { !it.resolutionLabel.isNullOrBlank() || !it.audioLabel.isNullOrBlank() }
+                    if (epSpec != null && (item.resolutionLabel.isNullOrBlank() || item.audioLabel.isNullOrBlank())) {
+                        item = item.copy(
+                            resolutionLabel = item.resolutionLabel ?: epSpec.resolutionLabel,
+                            hdrLabel = item.hdrLabel ?: epSpec.hdrLabel,
+                            audioLabel = item.audioLabel ?: epSpec.audioLabel
+                        )
+                    }
                 }
             }
         } else if (isSmb && initialItem.type == "Series") {
@@ -1599,8 +1866,6 @@ private fun DetailScreen(
                     val meta = listOfNotNull(
                         item.productionYear?.toString(),
                         item.officialRating,
-                        item.resolutionLabel,
-                        item.origin.label,
                         if (item.runtimeSeconds > 0 && item.type != "Series") "${item.runtimeSeconds / 60}m" else null,
                         item.communityRating?.let { "${String.format("%.1f", it)} / 10" },
                         item.genres.take(3).joinToString(", ").ifBlank { null }
@@ -1614,7 +1879,47 @@ private fun DetailScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    // Technical Media Badges: Resolution (4K/1080p) · HDR / Dolby Vision · Dolby Atmos / Digital+ / DTS · Source
+                    val techBadges = listOfNotNull(
+                        item.resolutionLabel?.let { it to it.equals("4K", ignoreCase = true) },
+                        item.hdrLabel?.let { it to true },
+                        item.audioLabel?.let { it to (it.contains("Dolby", ignoreCase = true) || it.contains("DTS", ignoreCase = true) || it.contains("TrueHD", ignoreCase = true)) },
+                        item.origin.label to false
+                    )
+                    if (techBadges.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            techBadges.forEach { (label, highlighted) ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (highlighted) CinemaAmber.copy(alpha = 0.14f) else CarbonSurface)
+                                        .border(
+                                            1.dp,
+                                            if (highlighted) CinemaAmber.copy(alpha = 0.52f) else HairlineBorder,
+                                            RoundedCornerShape(7.dp)
+                                        )
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (highlighted) CinemaAmber else TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.3.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(18.dp))
 
                     val primaryTarget = if (item.type == "Series") {
                         episodes.firstOrNull { !it.isPlayed } ?: episodes.firstOrNull() ?: item

@@ -31,6 +31,8 @@ data class UnifiedMediaItem(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val resolutionLabel: String? = null,
+    val hdrLabel: String? = null,
+    val audioLabel: String? = null,
     val posterUrl: String = "",
     val backdropUrl: String = "",
     val logoUrl: String = "",
@@ -67,6 +69,8 @@ object UnifiedMediaMapper {
             seasonNumber = item.seasonNumber,
             episodeNumber = item.episodeNumber,
             resolutionLabel = item.resolutionLabel,
+            hdrLabel = item.hdrLabel,
+            audioLabel = item.audioLabel,
             posterUrl = JellyfinClient.posterUrl(session, item),
             backdropUrl = JellyfinClient.backdropUrl(session, item),
             logoUrl = JellyfinClient.logoUrl(session, item),
@@ -76,6 +80,10 @@ object UnifiedMediaMapper {
     }
 
     fun fromSmbRecord(record: SmbMediaRecord, share: SmbShareConfig?): UnifiedMediaItem {
+        val parsedSpecs = com.reelfin.android.smb.MediaFilenameParser.parseTechSpecs(
+            record.fileName,
+            record.relativePath
+        )
         return UnifiedMediaItem(
             id = record.id,
             origin = MediaOrigin.SMB,
@@ -94,7 +102,9 @@ object UnifiedMediaMapper {
             seriesName = record.seriesTitle,
             seasonNumber = record.seasonNumber,
             episodeNumber = record.episodeNumber,
-            resolutionLabel = record.resolution,
+            resolutionLabel = record.resolution?.takeIf { it.isNotBlank() } ?: parsedSpecs.resolution,
+            hdrLabel = record.hdrFormat?.takeIf { it.isNotBlank() } ?: parsedSpecs.hdrFormat,
+            audioLabel = record.audioFormat?.takeIf { it.isNotBlank() } ?: parsedSpecs.audioFormat,
             posterUrl = record.posterUrl ?: "",
             backdropUrl = record.backdropUrl ?: record.posterUrl ?: "",
             logoUrl = record.logoUrl ?: "",
@@ -147,7 +157,9 @@ object UnifiedMediaMapper {
                     isFavorite = anyFavorite,
                     isPlayed = allWatched,
                     genres = rep.genres,
-                    resolutionLabel = rep.resolutionLabel,
+                    resolutionLabel = sortedEps.firstNotNullOfOrNull { it.resolutionLabel },
+                    hdrLabel = sortedEps.firstNotNullOfOrNull { it.hdrLabel },
+                    audioLabel = sortedEps.firstNotNullOfOrNull { it.audioLabel },
                     posterUrl = rep.posterUrl,
                     backdropUrl = rep.backdropUrl,
                     logoUrl = rep.logoUrl,
@@ -190,11 +202,15 @@ object UnifiedMediaMapper {
             return fromSmbRecord(existingRecord, share)
         }
         val cleanTitle = fileName.substringBeforeLast('.').replace('.', ' ').replace('_', ' ')
+        val specs = com.reelfin.android.smb.MediaFilenameParser.parseTechSpecs(fileName, relativePath)
         return UnifiedMediaItem(
             id = SmbCatalogDatabase.makeItemId(share.id, relativePath),
             origin = MediaOrigin.SMB,
             name = cleanTitle,
             type = "Movie",
+            resolutionLabel = specs.resolution,
+            hdrLabel = specs.hdrFormat,
+            audioLabel = specs.audioFormat,
             smbShare = share,
             smbRelativePath = relativePath
         )

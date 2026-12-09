@@ -87,6 +87,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -96,6 +97,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -109,6 +112,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -176,6 +180,7 @@ private data class EmbeddedTrackOption(
 private data class LiveMediaTelemetry(
     val resolutionTag: String = "",
     val dimensionsText: String = "",
+    val hdrTag: String = "",
     val videoCodec: String = "Hardware / FFmpeg",
     val frameRate: String = "",
     val videoBitrate: String = "",
@@ -243,11 +248,30 @@ private fun formatDurationMs(ms: Long): String {
 
 private fun resolutionLabelFor(width: Int, height: Int): String {
     return when {
-        width >= 3800 || height >= 2000 -> "4K"
-        width >= 1900 || height >= 1000 -> "1080p"
+        width >= 3600 || height >= 2000 -> "4K"
+        width >= 1800 || height >= 1000 -> "1080p"
         width >= 1200 || height >= 700 -> "720p"
         height > 0 -> "${height}p"
         else -> ""
+    }
+}
+
+private fun formatAudioCodecLabel(sampleMimeType: String?, codecs: String?): String {
+    val mime = sampleMimeType?.lowercase().orEmpty()
+    val c = codecs?.lowercase().orEmpty()
+    return when {
+        mime == MimeTypes.AUDIO_E_AC3_JOC || c.contains("ec+3") || c.contains("atmos") -> "Dolby Atmos"
+        mime == MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+        mime == MimeTypes.AUDIO_E_AC3 || c.contains("ec-3") -> "Dolby Digital+"
+        mime == MimeTypes.AUDIO_AC3 || c.contains("ac-3") -> "Dolby Digital"
+        mime == MimeTypes.AUDIO_DTS_X -> "DTS:X"
+        mime == MimeTypes.AUDIO_DTS_HD -> "DTS-HD MA"
+        mime == MimeTypes.AUDIO_DTS -> "DTS"
+        mime == MimeTypes.AUDIO_FLAC -> "FLAC"
+        mime == MimeTypes.AUDIO_OPUS -> "Opus"
+        mime == MimeTypes.AUDIO_AAC -> "AAC"
+        mime.isNotBlank() -> mime.substringAfter("/").uppercase()
+        else -> "Audio"
     }
 }
 
@@ -262,6 +286,7 @@ fun PlayerScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val activity = remember(context) { context.findActivity() }
     val mainActivity = activity as? MainActivity
     val isInPipMode = mainActivity?.isInPipMode == true
@@ -278,6 +303,9 @@ fun PlayerScreen(
     var logoLoadFailed by remember(initialItem.id) { mutableStateOf(false) }
 
     var streamProfile by remember(initialItem.id) { mutableStateOf(StreamProfile.DIRECT) }
+    var preferExtensionDecoders by remember(initialItem.id) { mutableStateOf(false) }
+    var retryCounter by remember(initialItem.id) { mutableIntStateOf(0) }
+    var autoRetryCount by remember(initialItem.id) { mutableIntStateOf(0) }
     var selectedServerAudioIndex by remember(initialItem.id) {
         mutableStateOf(
             initialItem.jellyfinItem?.audioStreams?.firstOrNull { it.isDefault }?.index
@@ -294,7 +322,9 @@ fun PlayerScreen(
         mutableStateOf(
             LiveMediaTelemetry(
                 resolutionTag = initialItem.resolutionLabel.orEmpty(),
-                videoCodec = if (isSmb) "SMB Direct · FFmpeg" else "Hardware + FFmpeg"
+                hdrTag = initialItem.hdrLabel.orEmpty(),
+                videoCodec = if (isSmb) "SMB Direct · FFmpeg" else "Hardware + FFmpeg",
+                audioCodec = initialItem.audioLabel.orEmpty()
             )
         )
     }
@@ -519,11 +549,28 @@ fun PlayerScreen(
         }
     }
 
-    // Build All-Codec Media3 ExoPlayer: Hardware acceleration + Jellyfin FFmpeg decoder fallback
-    val exoPlayer = remember(context) {
+    // Build All-Codec Media3 ExoPlayer with tuned high-bitrate LoadControl + Hardware/FFmpeg decoder fallback
+    val exoPlayer = remember(context, preferExtensionDecoders) {
         val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setExtensionRendererMode(
+                if (preferExtensionDecoders) {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                }
+            )
             .setEnableDecoderFallback(true)
+            .setAllowedVideoJoiningTimeMs(5_000L)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 20_000,
+                /* maxBufferMs = */ 60_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -531,6 +578,7 @@ fun PlayerScreen(
             .build()
 
         ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build().apply {
@@ -538,9 +586,22 @@ fun PlayerScreen(
             }
     }
 
+    // Lifecycle safety: pause cleanly when app goes to background (unless in Picture-in-Picture)
+    DisposableEffect(lifecycleOwner, exoPlayer, isInPipMode) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !isInPipMode) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     // Load either SMB2/SMB3 stream (with auto-loaded SRT/ASS/VTT subs) OR Jellyfin Direct/HLS stream
     val hlsAudioKey = if (!isSmb && streamProfile.isHls) selectedServerAudioIndex else null
-    LaunchedEffect(initialItem.id, streamProfile, hlsAudioKey, selectedExternalSubIndex) {
+    LaunchedEffect(initialItem.id, streamProfile, hlsAudioKey, selectedExternalSubIndex, preferExtensionDecoders, retryCounter) {
         playerError = null
         isBuffering = true
 
@@ -752,6 +813,7 @@ fun PlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
+                    autoRetryCount = 0
                     if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
                 } else if (playbackState == Player.STATE_ENDED) {
                     if (sleepOption.endOfVideo) {
@@ -781,6 +843,7 @@ fun PlayerScreen(
                 var vCodec = telemetry.videoCodec
                 var vRes = telemetry.resolutionTag
                 var vDims = telemetry.dimensionsText
+                var vHdr = telemetry.hdrTag
                 var vFps = telemetry.frameRate
                 var vBitrate = telemetry.videoBitrate
                 var aCodec = ""
@@ -796,12 +859,23 @@ fun PlayerScreen(
                                 if (group.isTrackSelected(i)) {
                                     val fmt = group.getTrackFormat(i)
                                     val rawMime = fmt.sampleMimeType?.substringAfter("/")?.uppercase() ?: "VIDEO"
+                                    val rawCodecs = fmt.codecs?.lowercase().orEmpty()
                                     vCodec = when {
+                                        fmt.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || rawCodecs.startsWith("dvhe") || rawCodecs.startsWith("dvh1") -> "Dolby Vision (HEVC)"
                                         rawMime.contains("HEVC") || rawMime.contains("H265") -> "HEVC (H.265)"
                                         rawMime.contains("AVC") || rawMime.contains("H264") -> "AVC (H.264)"
                                         rawMime.contains("AV01") -> "AV1"
                                         rawMime.contains("VP9") -> "VP9"
                                         else -> rawMime
+                                    }
+                                    val detectedHdr = when {
+                                        fmt.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || rawCodecs.startsWith("dvhe") || rawCodecs.startsWith("dvh1") -> "Dolby Vision"
+                                        fmt.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
+                                        fmt.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
+                                        else -> ""
+                                    }
+                                    if (detectedHdr.isNotBlank()) {
+                                        vHdr = detectedHdr
                                     }
                                     if (fmt.width > 0 && fmt.height > 0) {
                                         vDims = "${fmt.width} × ${fmt.height}"
@@ -824,7 +898,7 @@ fun PlayerScreen(
                                 if (supported) hasAnySupportedAudio = true
                                 val fmt = group.getTrackFormat(i)
                                 val lang = fmt.language?.uppercase() ?: "Original"
-                                val codec = fmt.sampleMimeType?.substringAfter("/")?.uppercase() ?: "Audio"
+                                val codec = formatAudioCodecLabel(fmt.sampleMimeType, fmt.codecs)
                                 val ch = when (fmt.channelCount) {
                                     8 -> "7.1"
                                     6 -> "5.1"
@@ -875,16 +949,37 @@ fun PlayerScreen(
 
                 embeddedAudioTracks = audioList
                 embeddedSubtitleTracks = subList
+                val finalRes = vRes.ifBlank { initialItem.resolutionLabel.orEmpty() }
+                val finalHdr = vHdr.ifBlank { initialItem.hdrLabel.orEmpty() }
+                val finalAudioBadge = when {
+                    aCodec.equals("Dolby Atmos", true) || aCodec.equals("DTS:X", true) || aCodec.equals("DTS-HD MA", true) -> aCodec
+                    aCodec.isNotBlank() && (aChannels == "5.1" || aChannels == "7.1") -> "$aCodec $aChannels"
+                    aCodec.isNotBlank() -> aCodec
+                    else -> initialItem.audioLabel.orEmpty()
+                }
                 telemetry = LiveMediaTelemetry(
-                    resolutionTag = vRes.ifBlank { initialItem.resolutionLabel.orEmpty() },
+                    resolutionTag = finalRes,
                     dimensionsText = vDims,
+                    hdrTag = finalHdr,
                     videoCodec = vCodec,
                     frameRate = vFps,
                     videoBitrate = vBitrate,
-                    audioCodec = aCodec,
+                    audioCodec = aCodec.ifBlank { initialItem.audioLabel.orEmpty() },
                     audioChannels = aChannels,
                     activeSubtitle = activeSubLabel
                 )
+
+                // Persist real Media3-detected resolution, HDR/Dolby Vision, and Dolby/DTS audio badges for SMB library cards
+                if (isSmb && (finalRes.isNotBlank() || finalHdr.isNotBlank() || finalAudioBadge.isNotBlank())) {
+                    scope.launch(Dispatchers.IO) {
+                        smbDb.updateTechSpecs(
+                            itemId = initialItem.id,
+                            resolution = finalRes.takeIf { it.isNotBlank() },
+                            hdrFormat = finalHdr.takeIf { it.isNotBlank() },
+                            audioFormat = finalAudioBadge.takeIf { it.isNotBlank() }
+                        )
+                    }
+                }
 
                 if (!isSmb && hasAnyAudioGroup && !hasAnySupportedAudio && streamProfile == StreamProfile.DIRECT) {
                     streamProfile = StreamProfile.HLS_1080
@@ -892,15 +987,43 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val isDecoderIssue = error.errorCode in setOf(
+                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                    PlaybackException.ERROR_CODE_DECODING_FAILED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                )
+
+                if (isDecoderIssue && !preferExtensionDecoders) {
+                    // Automatically switch to FFmpeg software fallback for maximum codec compatibility
+                    preferExtensionDecoders = true
+                    toastLabel = "Switched to FFmpeg compatibility mode"
+                    return
+                }
+
                 if (!isSmb && streamProfile == StreamProfile.DIRECT) {
                     streamProfile = StreamProfile.HLS_1080
-                } else {
-                    isBuffering = false
-                    playerError = if (isSmb) {
-                        "SMB stream error (${error.errorCodeName}). Check that your NAS/PC is awake and reachable on Wi-Fi."
-                    } else {
-                        "Playback interrupted (${error.errorCodeName}). Switch quality below to resume."
+                    return
+                }
+
+                if (autoRetryCount < 2) {
+                    autoRetryCount++
+                    toastLabel = "Reconnecting stream (${autoRetryCount}/2)..."
+                    scope.launch {
+                        delay(800L * autoRetryCount)
+                        retryCounter++
                     }
+                    return
+                }
+
+                isBuffering = false
+                playerError = if (isSmb) {
+                    "SMB stream error (${error.errorCodeName}). Check Wi-Fi or tap Retry / FFmpeg Mode below."
+                } else {
+                    "Playback interrupted (${error.errorCodeName}). Tap Retry or switch quality below."
                 }
             }
         }
@@ -940,10 +1063,16 @@ fun PlayerScreen(
     val showUpNext = !isInPipMode && nextEpisode != null && onPlayNext != null && durationMs > 60_000L && remainingMs in 1L..20_000L
     val hasActiveSub = selectedExternalSubIndex != null || embeddedSubtitleTracks.any { it.selected }
     val chapters = jfItem?.chapters.orEmpty()
-    val qualityBadgeText = remember(telemetry.resolutionTag, isSmb, streamProfile) {
+    val qualityBadgeText = remember(telemetry.resolutionTag, telemetry.hdrTag, isSmb, streamProfile) {
         val res = telemetry.resolutionTag.ifBlank { if (isSmb) "HD" else "AUTO" }
+        val hdrShort = when (telemetry.hdrTag) {
+            "Dolby Vision" -> "DV"
+            "" -> null
+            else -> telemetry.hdrTag
+        }
+        val left = listOfNotNull(res, hdrShort).joinToString(" ")
         val mode = if (isSmb) "DIRECT" else streamProfile.shortLabel
-        "$res  |  $mode"
+        "$left  |  $mode"
     }
 
     Box(
@@ -962,6 +1091,9 @@ fun PlayerScreen(
                 }
             },
             update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
                 view.resizeMode = currentResizeMode
             },
             modifier = Modifier.fillMaxSize()
@@ -1559,16 +1691,31 @@ fun PlayerScreen(
                         Text(playerError!!, color = TextSecondary, fontSize = 13.sp)
                         Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (!isSmb) {
-                                Button(
-                                    onClick = {
-                                        streamProfile = StreamProfile.HLS_720
-                                        playerError = null
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Switch to HLS 720p", fontWeight = FontWeight.SemiBold)
+                            Button(
+                                onClick = {
+                                    autoRetryCount = 0
+                                    playerError = null
+                                    retryCounter++
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (!preferExtensionDecoders) {
+                                TextButton(onClick = {
+                                    autoRetryCount = 0
+                                    playerError = null
+                                    preferExtensionDecoders = true
+                                }) {
+                                    Text("FFmpeg Mode", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else if (!isSmb) {
+                                TextButton(onClick = {
+                                    streamProfile = StreamProfile.HLS_720
+                                    playerError = null
+                                }) {
+                                    Text("HLS 720p", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                             TextButton(onClick = onBack) {
@@ -1756,6 +1903,30 @@ fun PlayerScreen(
                                 }
 
                                 PlayerDrawerTab.SETTINGS -> {
+                                    item {
+                                        DrawerSectionHeader("Decoder Compatibility")
+                                    }
+                                    item {
+                                        DrawerOptionRow(
+                                            label = "Hardware + FFmpeg Fallback (Auto)",
+                                            selected = !preferExtensionDecoders,
+                                            onClick = {
+                                                preferExtensionDecoders = false
+                                                drawerTab = null
+                                            }
+                                        )
+                                    }
+                                    item {
+                                        DrawerOptionRow(
+                                            label = "Prefer FFmpeg Software Decoders",
+                                            selected = preferExtensionDecoders,
+                                            onClick = {
+                                                preferExtensionDecoders = true
+                                                drawerTab = null
+                                            }
+                                        )
+                                    }
+
                                     if (!isSmb) {
                                         item {
                                             DrawerSectionHeader("Stream Quality")
@@ -1874,7 +2045,9 @@ fun PlayerScreen(
                                             .filter { it.isNotBlank() }
                                             .joinToString(" · ")
                                             .ifBlank { "Detecting..." },
+                                        "Dynamic Range" to telemetry.hdrTag.ifBlank { "SDR" },
                                         "Video Codec" to telemetry.videoCodec,
+                                        "Decoder Mode" to if (preferExtensionDecoders) "FFmpeg Software Priority" else "Hardware + FFmpeg Fallback",
                                         telemetry.frameRate.takeIf { it.isNotBlank() }?.let { "Frame Rate" to it },
                                         telemetry.videoBitrate.takeIf { it.isNotBlank() }?.let { "Video Bitrate" to it },
                                         "Audio" to listOf(telemetry.audioCodec, telemetry.audioChannels)

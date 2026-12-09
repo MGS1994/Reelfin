@@ -37,6 +37,8 @@ data class SmbMediaRecord(
     val backdropUrl: String? = null,
     val logoUrl: String? = null,
     val resolution: String? = null,
+    val hdrFormat: String? = null,
+    val audioFormat: String? = null,
     val tmdbId: Int? = null,
     val matchSource: String = "FILENAME", // "NFO", "TMDB", "FILENAME"
     val positionMs: Long = 0L,
@@ -93,6 +95,8 @@ class SmbCatalogDatabase(context: Context) :
                 backdrop_url TEXT,
                 logo_url TEXT,
                 resolution TEXT,
+                hdr_format TEXT,
+                audio_format TEXT,
                 tmdb_id INTEGER,
                 match_source TEXT NOT NULL DEFAULT 'FILENAME',
                 position_ms INTEGER NOT NULL DEFAULT 0,
@@ -113,6 +117,10 @@ class SmbCatalogDatabase(context: Context) :
             runCatching {
                 db.execSQL("ALTER TABLE smb_media_items ADD COLUMN logo_url TEXT")
             }
+        }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE smb_media_items ADD COLUMN hdr_format TEXT") }
+            runCatching { db.execSQL("ALTER TABLE smb_media_items ADD COLUMN audio_format TEXT") }
         }
     }
 
@@ -269,6 +277,23 @@ class SmbCatalogDatabase(context: Context) :
     }
 
     @Synchronized
+    fun updateTechSpecs(
+        itemId: String,
+        resolution: String?,
+        hdrFormat: String?,
+        audioFormat: String?
+    ) {
+        val values = ContentValues().apply {
+            if (!resolution.isNullOrBlank()) put("resolution", resolution)
+            if (!hdrFormat.isNullOrBlank()) put("hdr_format", hdrFormat)
+            if (!audioFormat.isNullOrBlank()) put("audio_format", audioFormat)
+        }
+        if (values.size() > 0) {
+            writableDatabase.update("smb_media_items", values, "id = ?", arrayOf(itemId))
+        }
+    }
+
+    @Synchronized
     fun deleteByShare(shareId: String) {
         writableDatabase.delete("indexed_folders", "share_id = ?", arrayOf(shareId))
         writableDatabase.delete("smb_media_items", "share_id = ?", arrayOf(shareId))
@@ -295,6 +320,8 @@ class SmbCatalogDatabase(context: Context) :
             put("backdrop_url", r.backdropUrl)
             put("logo_url", r.logoUrl)
             put("resolution", r.resolution)
+            put("hdr_format", r.hdrFormat)
+            put("audio_format", r.audioFormat)
             if (r.tmdbId != null) put("tmdb_id", r.tmdbId) else putNull("tmdb_id")
             put("match_source", r.matchSource)
             put("position_ms", r.positionMs)
@@ -347,6 +374,8 @@ class SmbCatalogDatabase(context: Context) :
             backdropUrl = c.getString(c.getColumnIndexOrThrow("backdrop_url")),
             logoUrl = c.getColumnIndex("logo_url").let { idx -> if (idx >= 0) c.getString(idx) else null },
             resolution = c.getString(c.getColumnIndexOrThrow("resolution")),
+            hdrFormat = c.getColumnIndex("hdr_format").let { idx -> if (idx >= 0) c.getString(idx) else null },
+            audioFormat = c.getColumnIndex("audio_format").let { idx -> if (idx >= 0) c.getString(idx) else null },
             tmdbId = optInt("tmdb_id"),
             matchSource = c.getString(c.getColumnIndexOrThrow("match_source")) ?: "FILENAME",
             positionMs = c.getLong(c.getColumnIndexOrThrow("position_ms")),
@@ -360,7 +389,7 @@ class SmbCatalogDatabase(context: Context) :
 
     companion object {
         private const val DB_NAME = "reelfin_smb_catalog.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
 
         fun makeItemId(shareId: String, relativePath: String): String =
             "smb:$shareId:${SmbClientManager.sanitizeRelativePath(relativePath)}"

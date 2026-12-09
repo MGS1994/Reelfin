@@ -50,8 +50,13 @@ data class MediaStreamInfo(
     @SerializedName("DisplayTitle") val displayTitle: String? = null,
     @SerializedName("Language") val language: String? = null,
     @SerializedName("Codec") val codec: String? = null,
+    @SerializedName("Profile") val profile: String? = null,
     @SerializedName("Channels") val channels: Int? = null,
+    @SerializedName("Width") val width: Int? = null,
     @SerializedName("Height") val height: Int? = null,
+    @SerializedName("VideoRange") val videoRange: String? = null,
+    @SerializedName("VideoRangeType") val videoRangeType: String? = null,
+    @SerializedName("AudioSpatialFormat") val audioSpatialFormat: String? = null,
     @SerializedName("IsDefault") val isDefault: Boolean = false,
     @SerializedName("IsTextSubtitleStream") val isTextSubtitleStream: Boolean = true
 )
@@ -114,12 +119,59 @@ data class JellyfinItem(
 
     val resolutionLabel: String?
         get() {
-            val h = primaryMediaSource?.mediaStreams?.firstOrNull { it.type == "Video" }?.height ?: return null
+            val video = primaryMediaSource?.mediaStreams?.firstOrNull { it.type == "Video" } ?: return null
+            val w = video.width ?: 0
+            val h = video.height ?: 0
             return when {
-                h >= 2000 -> "4K"
-                h >= 1000 -> "1080p"
-                h >= 700 -> "720p"
-                else -> "${h}p"
+                w >= 3600 || h >= 2000 -> "4K"
+                w >= 1800 || h >= 1000 -> "1080p"
+                w >= 1200 || h >= 700 -> "720p"
+                h > 0 -> "${h}p"
+                else -> null
+            }
+        }
+
+    val hdrLabel: String?
+        get() {
+            val video = primaryMediaSource?.mediaStreams?.firstOrNull { it.type == "Video" } ?: return null
+            val combined = listOfNotNull(video.videoRangeType, video.videoRange, video.displayTitle, video.profile)
+                .joinToString(" ")
+                .uppercase()
+            return when {
+                combined.contains("DOVI") || combined.contains("DOLBY VISION") -> "Dolby Vision"
+                combined.contains("HDR10+") || combined.contains("HDR10PLUS") -> "HDR10+"
+                combined.contains("HDR10") -> "HDR10"
+                combined.contains("HLG") -> "HLG"
+                combined.contains("HDR") -> "HDR"
+                else -> null
+            }
+        }
+
+    val audioLabel: String?
+        get() {
+            val audio = audioStreams.firstOrNull { it.isDefault } ?: audioStreams.firstOrNull() ?: return null
+            val combined = listOfNotNull(audio.audioSpatialFormat, audio.displayTitle, audio.profile, audio.codec)
+                .joinToString(" ")
+                .uppercase()
+            val codec = audio.codec?.uppercase().orEmpty()
+            val ch = when (audio.channels) {
+                8 -> " 7.1"
+                6 -> " 5.1"
+                else -> ""
+            }
+            return when {
+                combined.contains("ATMOS") -> "Dolby Atmos"
+                codec.contains("TRUEHD") || combined.contains("TRUEHD") -> "TrueHD$ch"
+                codec == "EAC3" || codec == "E-AC3" || codec == "EC-3" || combined.contains("DOLBY DIGITAL+") || combined.contains("DD+") -> "Dolby Digital+$ch"
+                codec == "AC3" || codec == "AC-3" || combined.contains("DOLBY DIGITAL") -> "Dolby Digital$ch"
+                combined.contains("DTS:X") || combined.contains("DTSX") -> "DTS:X"
+                combined.contains("DTS-HD") || combined.contains("DTSHD") -> "DTS-HD MA"
+                codec.contains("DTS") || codec == "DCA" -> "DTS$ch"
+                codec == "FLAC" -> "FLAC$ch"
+                codec == "AAC" -> "AAC$ch"
+                codec == "OPUS" -> "Opus$ch"
+                codec.isNotBlank() -> "$codec$ch"
+                else -> null
             }
         }
 }
