@@ -115,11 +115,12 @@ dependencies {
     // Encrypted persistent session storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
-    // Media3 ExoPlayer 1.6.1 + HLS + DASH + Official Jellyfin FFmpeg All-Codec Decoder
+    // Media3 ExoPlayer 1.6.1 + OkHttp DataSource + HLS + DASH + Official Jellyfin FFmpeg All-Codec Decoder
     val media3Version = "1.6.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2")

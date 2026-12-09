@@ -24,9 +24,10 @@
 -keep class androidx.tvprovider.** { *; }
 -dontwarn androidx.tvprovider.**
 
-# Keep Media3 ExoPlayer, HLS/DASH reflection factories & Jellyfin FFmpeg JNI native methods
+# Keep Media3 ExoPlayer, OkHttpDataSource, HLS/DASH reflection factories & Jellyfin FFmpeg JNI native methods
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
 -keep class org.jellyfin.media3.** { *; }
+-keep class androidx.media3.datasource.okhttp.** { *; }
 -keep class androidx.media3.exoplayer.hls.** { *; }
 -keep class androidx.media3.exoplayer.dash.** { *; }
 -keepclasseswithmembernames class * {

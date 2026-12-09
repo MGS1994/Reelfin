@@ -165,7 +165,7 @@ object OfflineDownloadManager {
                 item.smbRelativePath.substringAfterLast('.', "mkv").lowercase().take(6)
             }
             !item.jellyfinItem?.primaryMediaSource?.container.isNullOrBlank() -> {
-                item.jellyfinItem!!.primaryMediaSource!!.container!!.substringBefore(',').trim().lowercase().take(6)
+                JellyfinClient.normalizeContainerExtension(item.jellyfinItem!!.primaryMediaSource!!.container) ?: "mkv"
             }
             else -> "mkv"
         }.ifBlank { "mkv" }
@@ -290,11 +290,7 @@ object OfflineDownloadManager {
                         rawJf
                     }
 
-                    val hydratedExt = jf.primaryMediaSource?.container
-                        ?.substringBefore(',')
-                        ?.trim()
-                        ?.lowercase()
-                        ?.takeIf { it.matches(Regex("^[a-z0-9]{2,6}$")) }
+                    val hydratedExt = JellyfinClient.normalizeContainerExtension(jf.primaryMediaSource?.container)
                         ?: initialExt
                     if (hydratedExt != initialExt) {
                         targetFile = File(downloadsDir, "$safeBaseName.$hydratedExt")
@@ -311,13 +307,13 @@ object OfflineDownloadManager {
                         updateState(db, currentRecord)
                     }
 
-                    // Video-FIRST download: try /Items/{id}/Download, falling back seamlessly to static direct stream
+                    // Video-FIRST download: try /Items/{id}/Download, falling back seamlessly to static direct streams
                     // (handles Jellyfin accounts that have "Allow media downloading" disabled with HTTP 403).
                     val authHeaders = JellyfinClient.httpHeaders(sess)
-                    val candidateUrls = listOf(
-                        JellyfinClient.itemDownloadUrl(sess, jf),
-                        JellyfinClient.directStreamUrl(sess, jf)
-                    ).distinct()
+                    val candidateUrls = (
+                        listOf(JellyfinClient.itemDownloadUrl(sess, jf)) +
+                            JellyfinClient.directStreamUrls(sess, jf).map { it.second }
+                        ).distinct()
 
                     var lastHttpError: String? = null
                     var downloadedVideoBytes = 0L

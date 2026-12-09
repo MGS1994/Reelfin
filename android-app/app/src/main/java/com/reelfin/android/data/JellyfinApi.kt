@@ -279,18 +279,50 @@ object JellyfinClient {
         }
     }
 
-    fun directStreamUrl(session: ServerSession, item: JellyfinItem): String {
+    fun normalizeContainerExtension(rawContainer: String?): String? {
+        if (rawContainer.isNullOrBlank()) return null
+        val tokens = rawContainer
+            .lowercase()
+            .split(',', ';', ' ')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        return when {
+            tokens.any { it == "mkv" || it == "matroska" } -> "mkv"
+            tokens.any { it == "mp4" || it == "m4v" } -> "mp4"
+            tokens.any { it == "webm" } -> "webm"
+            tokens.any { it == "ts" || it == "mpegts" || it == "m2ts" } -> "ts"
+            tokens.any { it == "avi" } -> "avi"
+            tokens.any { it == "mov" } -> "mov"
+            tokens.any { it == "flv" } -> "flv"
+            tokens.any { it == "wmv" || it == "asf" } -> "wmv"
+            else -> tokens.firstOrNull { it.matches(Regex("^[a-z0-9]{2,5}$")) }
+        }
+    }
+
+    /**
+     * Returns an ordered list of zero-transcoding Direct Play URLs (label -> URL):
+     * 0: Universal Jellyfin static stream (/Videos/{id}/stream?static=true)
+     * 1: Normalized container static stream (/Videos/{id}/stream.{ext}?static=true)
+     * 2: Raw physical file download endpoint (/Items/{id}/Download)
+     */
+    fun directStreamUrls(session: ServerSession, item: JellyfinItem): List<Pair<String, String>> {
         val source = item.primaryMediaSource
         val sourceId = Uri.encode(source?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         val encodedDevice = Uri.encode(session.deviceId)
-        val rawContainer = source?.container
-            ?.substringBefore(',')
-            ?.trim()
-            ?.lowercase()
-            ?.takeIf { it.matches(Regex("^[a-z0-9]{2,6}$")) }
-        val streamSegment = if (rawContainer != null) "stream.$rawContainer" else "stream"
-        return "${session.serverUrl}/Videos/${item.id}/$streamSegment?static=true&MediaSourceId=$sourceId&DeviceId=$encodedDevice&api_key=$encodedToken"
+        val ext = normalizeContainerExtension(source?.container)
+
+        val list = mutableListOf<Pair<String, String>>()
+        list += "Static Stream" to "${session.serverUrl}/Videos/${item.id}/stream?static=true&MediaSourceId=$sourceId&DeviceId=$encodedDevice&api_key=$encodedToken"
+        if (ext != null) {
+            list += "Direct ${ext.uppercase()}" to "${session.serverUrl}/Videos/${item.id}/stream.$ext?static=true&MediaSourceId=$sourceId&DeviceId=$encodedDevice&api_key=$encodedToken"
+        }
+        list += "Raw File" to itemDownloadUrl(session, item)
+        return list.distinctBy { it.second }
+    }
+
+    fun directStreamUrl(session: ServerSession, item: JellyfinItem): String {
+        return directStreamUrls(session, item).first().second
     }
 
     fun itemDownloadUrl(session: ServerSession, item: JellyfinItem): String {

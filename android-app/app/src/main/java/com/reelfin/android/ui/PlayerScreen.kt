@@ -102,6 +102,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -126,15 +127,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -177,8 +179,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.File
 import java.util.ArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private enum class StreamProfile(val label: String, val shortLabel: String, val isHls: Boolean, val bitrate: Int) {
@@ -259,18 +263,46 @@ private class SmbAndLocalFileDataSource(
     }
 }
 
+private data class PlayerErrorDiagnostic(
+    val httpStatus: Int?,
+    val summary: String,
+    val detail: String
+)
+
 @OptIn(UnstableApi::class)
-private fun extractHttpStatusCode(error: Throwable?): Int? {
-    var cur = error
+private fun extractErrorDiagnostic(error: PlaybackException): PlayerErrorDiagnostic {
+    var httpStatus: Int? = null
+    var deepestCause: Throwable = error
+    var cur: Throwable? = error
     var depth = 0
-    while (cur != null && depth < 8) {
-        if (cur is HttpDataSource.InvalidResponseCodeException) {
-            return cur.responseCode
+    while (cur != null && depth < 10) {
+        if (cur is HttpDataSource.InvalidResponseCodeException && httpStatus == null) {
+            httpStatus = cur.responseCode
         }
+        deepestCause = cur
         cur = cur.cause
         depth++
     }
-    return null
+    val causeName = deepestCause.javaClass.simpleName.ifBlank { "Error" }
+    val causeMsg = deepestCause.message
+        ?.replace(Regex("api_key=[^&\\s]+", RegexOption.IGNORE_CASE), "api_key=***")
+        ?.trim()
+        ?.take(150)
+        .orEmpty()
+    val summary = when {
+        httpStatus != null -> "HTTP $httpStatus · ${error.errorCodeName}"
+        causeName != "ExoPlaybackException" && causeName != "PlaybackException" -> "${error.errorCodeName} ($causeName)"
+        else -> error.errorCodeName
+    }
+    val detail = buildString {
+        if (httpStatus != null) append("HTTP $httpStatus · ")
+        append(causeName)
+        if (causeMsg.isNotBlank() && !causeMsg.equals(causeName, ignoreCase = true)) {
+            append(": ")
+            append(causeMsg)
+        }
+    }.take(180)
+    return PlayerErrorDiagnostic(httpStatus = httpStatus, summary = summary, detail = detail)
 }
 
 private fun launchExternalVideoPlayer(
@@ -383,7 +415,9 @@ fun PlayerScreen(
     val directPlayOnly = playbackPreferences.directPlayOnly
     var streamProfile by remember(initialItem.id) { mutableStateOf(StreamProfile.DIRECT) }
     var preferExtensionDecoders by remember(initialItem.id) { mutableStateOf(false) }
-    var useDownloadEndpointFallback by remember(initialItem.id) { mutableStateOf(false) }
+    var directEndpointStage by remember(initialItem.id) { mutableIntStateOf(0) }
+    var activeDirectEndpointLabel by remember(initialItem.id) { mutableStateOf("Static Stream") }
+    var playerErrorDetail by remember(initialItem.id) { mutableStateOf<String?>(null) }
     var activePlaySessionId by remember(initialItem.id) { mutableStateOf<String?>(null) }
     var activeMediaSourceId by remember(initialItem.id) {
         mutableStateOf(initialItem.jellyfinItem?.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: initialItem.jellyfinItem?.id)
@@ -401,6 +435,7 @@ fun PlayerScreen(
 
     LaunchedEffect(directPlayOnly) {
         if (directPlayOnly && streamProfile.isHls) {
+            directEndpointStage = 0
             streamProfile = StreamProfile.DIRECT
         }
     }
@@ -717,18 +752,41 @@ fun PlayerScreen(
             .setEnableDecoderFallback(true)
             .setAllowedVideoJoiningTimeMs(5_000L)
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20_000)
-            .setReadTimeoutMs(30_000)
-            .setUserAgent("ReelFin-Android")
+        val streamingOkHttp = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
             .apply {
                 if (jellyfinSession != null) {
-                    setDefaultRequestProperties(JellyfinClient.httpHeaders(jellyfinSession))
+                    val targetHost = runCatching { Uri.parse(jellyfinSession.serverUrl).host }.getOrNull()
+                    val headers = JellyfinClient.httpHeaders(jellyfinSession)
+                    addInterceptor { chain ->
+                        val req = chain.request()
+                        val shouldAttachAuth = targetHost.isNullOrBlank() ||
+                            req.url.host.equals(targetHost, ignoreCase = true)
+                        val nextReq = if (shouldAttachAuth) {
+                            req.newBuilder().apply {
+                                headers.forEach { (k, v) -> header(k, v) }
+                            }.build()
+                        } else {
+                            req
+                        }
+                        chain.proceed(nextReq)
+                    }
                 }
             }
+            .build()
+
+        val okHttpFactory = OkHttpDataSource.Factory(streamingOkHttp)
+            .setUserAgent("ReelFin-Android")
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(
-            DefaultDataSource.Factory(context, httpFactory)
+            DefaultDataSource.Factory(context, okHttpFactory),
+            extractorsFactory
         )
 
         val loadControl = DefaultLoadControl.Builder()
@@ -797,6 +855,8 @@ fun PlayerScreen(
     val effectiveProfile = if (!isOffline && !isSmb && directPlayOnly) StreamProfile.DIRECT else streamProfile
     val latestDirectPlayOnly by rememberUpdatedState(directPlayOnly)
     val latestEffectiveProfile by rememberUpdatedState(effectiveProfile)
+    val latestJfItem by rememberUpdatedState(jfItem ?: initialItem.jellyfinItem)
+    val latestSelectedExternalSubIndex by rememberUpdatedState(selectedExternalSubIndex)
     val hlsAudioKey = if (!isOffline && !isSmb && effectiveProfile.isHls) selectedServerAudioIndex else null
     LaunchedEffect(
         initialItem.id,
@@ -804,10 +864,11 @@ fun PlayerScreen(
         hlsAudioKey,
         selectedExternalSubIndex,
         preferExtensionDecoders,
-        useDownloadEndpointFallback,
+        directEndpointStage,
         retryCounter
     ) {
         playerError = null
+        playerErrorDetail = null
         isBuffering = true
         isPlaybackEnded = false
 
@@ -911,11 +972,11 @@ fun PlayerScreen(
             } else {
                 resolvedSessionId = null
                 resolvedSourceId = currentJf.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: currentJf.id
-                resolvedUrl = if (useDownloadEndpointFallback) {
-                    JellyfinClient.itemDownloadUrl(sess, currentJf)
-                } else {
-                    JellyfinClient.directStreamUrl(sess, currentJf)
-                }
+                val candidates = JellyfinClient.directStreamUrls(sess, currentJf)
+                val stageIdx = directEndpointStage.coerceIn(0, (candidates.size - 1).coerceAtLeast(0))
+                val (stageLabel, stageUrl) = candidates[stageIdx]
+                activeDirectEndpointLabel = stageLabel
+                resolvedUrl = stageUrl
             }
 
             activePlaySessionId = resolvedSessionId
@@ -1273,9 +1334,10 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val httpStatus = extractHttpStatusCode(error)
+                val diag = extractErrorDiagnostic(error)
                 val curDirectPlayOnly = latestDirectPlayOnly
                 val curEffectiveProfile = latestEffectiveProfile
+                val curJf = latestJfItem
                 val isDecoderIssue = error.errorCode in setOf(
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                     PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
@@ -1286,6 +1348,13 @@ fun PlayerScreen(
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
                 )
 
+                // If an external Jellyfin VTT subtitle failed, detach it and retry the video stream cleanly
+                if (!isOffline && !isSmb && latestSelectedExternalSubIndex != null) {
+                    selectedExternalSubIndex = null
+                    toastLabel = "Subtitle stream failed — retrying video"
+                    return
+                }
+
                 if (isDecoderIssue && !preferExtensionDecoders) {
                     // Automatically switch to FFmpeg software fallback for maximum codec compatibility
                     preferExtensionDecoders = true
@@ -1294,9 +1363,17 @@ fun PlayerScreen(
                 }
 
                 if (!isOffline && !isSmb && (streamProfile == StreamProfile.DIRECT || curDirectPlayOnly)) {
-                    if (httpStatus != null && !useDownloadEndpointFallback) {
-                        useDownloadEndpointFallback = true
-                        toastLabel = "Retrying direct file stream..."
+                    val candidates = if (jellyfinSession != null && curJf != null) {
+                        JellyfinClient.directStreamUrls(jellyfinSession, curJf)
+                    } else {
+                        emptyList()
+                    }
+                    if (directEndpointStage + 1 < candidates.size) {
+                        val nextStage = directEndpointStage + 1
+                        val nextLabel = candidates[nextStage].first
+                        directEndpointStage = nextStage
+                        autoRetryCount = 0
+                        toastLabel = "Trying $nextLabel (${nextStage + 1}/${candidates.size})..."
                         return
                     }
                     if (!curDirectPlayOnly && streamProfile == StreamProfile.DIRECT) {
@@ -1306,6 +1383,7 @@ fun PlayerScreen(
                     }
                     if (curDirectPlayOnly && !preferExtensionDecoders) {
                         preferExtensionDecoders = true
+                        directEndpointStage = 0
                         toastLabel = "Switched to FFmpeg mode (Direct Play)"
                         return
                     }
@@ -1322,13 +1400,17 @@ fun PlayerScreen(
                 }
 
                 isBuffering = false
-                val httpDetail = if (httpStatus != null) "HTTP $httpStatus · ${error.errorCodeName}" else error.errorCodeName
+                playerErrorDetail = if (!isOffline && !isSmb && !curEffectiveProfile.isHls) {
+                    "Endpoint: $activeDirectEndpointLabel · ${diag.detail}"
+                } else {
+                    diag.detail
+                }
                 playerError = when {
-                    isOffline -> "Offline file playback error ($httpDetail). Tap FFmpeg Mode or re-download."
-                    isSmb -> "SMB stream error ($httpDetail). Check Wi-Fi or tap Retry / FFmpeg Mode below."
-                    curDirectPlayOnly -> "Direct Play interrupted ($httpDetail). Tap FFmpeg Mode, External Player, or Retry below."
-                    curEffectiveProfile.isHls -> "Jellyfin transcoding failed ($httpDetail). Tap Direct Play, FFmpeg Mode, or External Player below."
-                    else -> "Playback interrupted ($httpDetail). Tap Retry, FFmpeg Mode, or External Player below."
+                    isOffline -> "Offline file playback error (${diag.summary}). Tap FFmpeg Mode or re-download."
+                    isSmb -> "SMB stream error (${diag.summary}). Check Wi-Fi or tap Retry / FFmpeg Mode below."
+                    curDirectPlayOnly -> "Direct Play interrupted (${diag.summary}). Try Retry or External Player below."
+                    curEffectiveProfile.isHls -> "Jellyfin transcoding failed (${diag.summary}). Tap Direct Play, FFmpeg Mode, or External Player below."
+                    else -> "Playback interrupted (${diag.summary}). Tap Retry, FFmpeg Mode, or External Player below."
                 }
             }
         }
@@ -2276,12 +2358,34 @@ fun PlayerScreen(
                         Text("Playback Interrupted", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Spacer(Modifier.height(8.dp))
                         Text(playerError!!, color = TextSecondary, fontSize = 13.sp)
+                        if (!playerErrorDetail.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianBg.copy(alpha = 0.78f))
+                                    .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = playerErrorDetail!!,
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = {
                                     autoRetryCount = 0
+                                    directEndpointStage = 0
                                     playerError = null
+                                    playerErrorDetail = null
                                     retryCounter++
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
@@ -2292,8 +2396,9 @@ fun PlayerScreen(
                             if (!isOffline && !isSmb && effectiveProfile.isHls) {
                                 TextButton(onClick = {
                                     autoRetryCount = 0
-                                    useDownloadEndpointFallback = false
+                                    directEndpointStage = 0
                                     playerError = null
+                                    playerErrorDetail = null
                                     streamProfile = StreamProfile.DIRECT
                                 }) {
                                     Text("Direct Play", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
@@ -2301,7 +2406,9 @@ fun PlayerScreen(
                             } else if (!preferExtensionDecoders) {
                                 TextButton(onClick = {
                                     autoRetryCount = 0
+                                    directEndpointStage = 0
                                     playerError = null
+                                    playerErrorDetail = null
                                     preferExtensionDecoders = true
                                 }) {
                                     Text("FFmpeg Mode", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
@@ -2311,6 +2418,7 @@ fun PlayerScreen(
                                     autoRetryCount = 0
                                     streamProfile = StreamProfile.HLS_720
                                     playerError = null
+                                    playerErrorDetail = null
                                 }) {
                                     Text("HLS 720p", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
                                 }
@@ -2683,7 +2791,7 @@ fun PlayerScreen(
                                                     onUpdatePreferences(playbackPreferences.copy(directPlayOnly = next))
                                                     if (next) {
                                                         streamProfile = StreamProfile.DIRECT
-                                                        useDownloadEndpointFallback = false
+                                                        directEndpointStage = 0
                                                         toastLabel = "Direct Play Only enabled — no server transcoding"
                                                     } else {
                                                         toastLabel = "Server HLS transcoding allowed"
@@ -2707,7 +2815,7 @@ fun PlayerScreen(
                                                     label = profile.label,
                                                     selected = streamProfile == profile,
                                                     onClick = {
-                                                        useDownloadEndpointFallback = false
+                                                        directEndpointStage = 0
                                                         streamProfile = profile
                                                         drawerTab = null
                                                     }
@@ -2845,7 +2953,8 @@ fun PlayerScreen(
                                         "Source" to when {
                                             isOffline -> "Offline Local Storage"
                                             isSmb -> "SMB2/SMB3 (${initialItem.smbShare?.displayName ?: "Share"})"
-                                            directPlayOnly -> "Jellyfin (Direct Play Only)"
+                                            directPlayOnly -> "Jellyfin (Direct Play Only · $activeDirectEndpointLabel)"
+                                            !effectiveProfile.isHls -> "Jellyfin (Direct · $activeDirectEndpointLabel)"
                                             else -> "Jellyfin (${effectiveProfile.shortLabel})"
                                         },
                                         "Resolution" to listOf(telemetry.resolutionTag, telemetry.dimensionsText)
