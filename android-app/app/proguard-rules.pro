@@ -31,24 +31,37 @@
 -dontwarn androidx.media3.decoder.ffmpeg.**
 -dontwarn org.jellyfin.media3.**
 
-# Keep SMBJ & BouncyCastle classes used via reflection for SMB2/SMB3 negotiation & auth
+# Keep SMBJ, MBassador event bus & BouncyCastle classes used via reflection for SMB2/SMB3 negotiation & auth
 -keep class com.hierynomus.** { *; }
+-keep class net.engio.mbassy.** { *; }
 -keep class org.bouncycastle.** { *; }
 -dontwarn com.hierynomus.**
+-dontwarn net.engio.mbassy.**
+-dontwarn com.rapid7.**
 -dontwarn org.bouncycastle.**
 -dontwarn javax.naming.**
+-dontwarn javax.security.auth.kerberos.**
+-dontwarn javax.security.sasl.**
+-dontwarn org.ietf.jgss.**
+-dontwarn java.beans.**
 -dontwarn org.slf4j.**
 
 # Keep Tink / AndroidX EncryptedSharedPreferences proto & key manager reflection
 -keep class com.google.crypto.tink.** { *; }
 -keep class androidx.security.crypto.** { *; }
 -dontwarn com.google.crypto.tink.**
+-dontwarn sun.misc.**
 
-# Retrofit / OkHttp / Okio optional platform classes
+# Retrofit / OkHttp / Okio / Media3 optional platform & annotation classes
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn com.google.errorprone.**
+-dontwarn org.checkerframework.**
+-dontwarn javax.annotation.**
 
 # Strip verbose debug/trace logging in release APKs
 -assumenosideeffects class android.util.Log {
