@@ -1,5 +1,5 @@
 <!-- AUTO_VERSION_START -->
-# ReelFin (v0.14.0)
+# ReelFin (v0.15.0)
 <!-- AUTO_VERSION_END -->
 
 [![Latest Release](https://img.shields.io/github/v/release/MGS1994/Reelfin?style=flat-square&color=f59e0b&label=Release)](https://github.com/MGS1994/Reelfin/releases/latest)
@@ -8,7 +8,7 @@
 ![Android TV & Google TV](https://img.shields.io/badge/Android%20TV%20%26%20Google%20TV-Leanback%20%7C%20Play%20Next-f59e0b?style=flat-square&logo=android&logoColor=white)
 
 <!-- AUTO_DESCRIPTION_START -->
-A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.14.0**) built natively for **Android, Android TV & Google TV** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3).
+A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.15.0**) built natively for **Android, Android TV & Google TV** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3).
 <!-- AUTO_DESCRIPTION_END -->
 
 ---
@@ -16,7 +16,7 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Download
 
 <!-- AUTO_DOWNLOAD_START -->
-- **Latest Universal APK (v0.14.0)**: [Download ReelFin-v0.14.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.14.0/ReelFin-v0.14.0.apk) _(Android Phones, Tablets, Android TV & Google TV)_
+- **Latest Universal APK (v0.15.0)**: [Download ReelFin-v0.15.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.15.0/ReelFin-v0.15.0.apk) _(Android Phones, Tablets, Android TV & Google TV)_
 - **All Releases & History**: [View GitHub Releases](https://github.com/MGS1994/Reelfin/releases)
 <!-- AUTO_DOWNLOAD_END -->
 
@@ -27,10 +27,10 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Latest Release Notes
 
 <!-- AUTO_RELEASE_NOTES_START -->
-### v0.14.0 (2026-12-09)
-- docs: update README files and application metadata (`ea31691`)
+### v0.15.0 (2026-12-09)
+- feat(ui): improve keyboard handling and focus navigation (`2207685`)
 
-_Latest update: docs: update README files and application metadata. See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_Latest update: feat(ui): improve keyboard handling and focus navigation. See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---

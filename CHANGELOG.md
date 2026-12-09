@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.15.0 (2026-12-09)
+
+- feat(ui): improve keyboard handling and focus navigation (`2207685`)
+
 ## v0.14.0 (2026-12-09)
 
 - docs: update README files and application metadata (`ea31691`)
