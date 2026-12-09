@@ -88,7 +88,7 @@ class SegmentResolverTest {
             ChapterInfo(name = "Intro", startPositionTicks = secondsToTicks(0)),
             ChapterInfo(name = "Opening", startPositionTicks = secondsToTicks(3)), // Intro above is 3s (<5s)
             ChapterInfo(name = "Credits", startPositionTicks = secondsToTicks(500)), // Opening above is 497s (>360s)
-            ChapterInfo(name = "Post-Credits", startPositionTicks = secondsToTicks(590)) // Credits is 90s (valid)
+            ChapterInfo(name = "Epilogue", startPositionTicks = secondsToTicks(590)) // Credits is 90s (valid)
         )
 
         val resolved = SegmentResolver.resolve(
