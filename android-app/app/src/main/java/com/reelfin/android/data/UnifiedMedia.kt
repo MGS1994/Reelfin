@@ -2,10 +2,12 @@ package com.reelfin.android.data
 
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbMediaRecord
+import java.time.Instant
 
 enum class MediaOrigin(val label: String) {
     JELLYFIN("Jellyfin"),
-    SMB("SMB")
+    SMB("SMB"),
+    OFFLINE("Downloaded")
 }
 
 /**
@@ -43,7 +45,11 @@ data class UnifiedMediaItem(
     val smbRelativePath: String? = null,
     val smbSeriesKey: String? = null,
     val smbEpisodes: List<UnifiedMediaItem> = emptyList(),
-    val lastPlayedMs: Long = 0L
+    val lastPlayedMs: Long = 0L,
+    val dateAddedMs: Long = 0L,
+    val childCount: Int? = null,
+    val localFilePath: String? = null,
+    val localSubtitlePath: String? = null
 )
 
 object UnifiedMediaMapper {
@@ -85,6 +91,9 @@ object UnifiedMediaMapper {
                 type = person.type
             )
         }
+        val parsedAddedMs = item.dateCreated?.let { raw ->
+            runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+        } ?: 0L
         return UnifiedMediaItem(
             id = "jf:${item.id}",
             origin = MediaOrigin.JELLYFIN,
@@ -111,7 +120,9 @@ object UnifiedMediaMapper {
             backdropUrl = JellyfinClient.backdropUrl(session, item),
             logoUrl = JellyfinClient.logoUrl(session, item),
             cast = safeCast,
-            jellyfinItem = item
+            jellyfinItem = item,
+            dateAddedMs = parsedAddedMs,
+            childCount = item.childCount
         )
     }
 
@@ -149,7 +160,8 @@ object UnifiedMediaMapper {
             smbShare = share,
             smbRelativePath = record.relativePath,
             smbSeriesKey = record.seriesKey,
-            lastPlayedMs = record.lastPlayedMs
+            lastPlayedMs = record.lastPlayedMs,
+            dateAddedMs = record.updatedMs
         )
     }
 
@@ -181,6 +193,8 @@ object UnifiedMediaMapper {
             val allWatched = sortedEps.all { it.isPlayed }
             val anyFavorite = sortedEps.any { it.isFavorite }
 
+            val latestUpdated = epRecords.maxOfOrNull { it.updatedMs } ?: 0L
+
             seriesList.add(
                 UnifiedMediaItem(
                     id = seriesKey,
@@ -202,7 +216,8 @@ object UnifiedMediaMapper {
                     cast = rep.cast,
                     smbShare = rep.smbShare,
                     smbSeriesKey = seriesKey,
-                    smbEpisodes = sortedEps
+                    smbEpisodes = sortedEps,
+                    dateAddedMs = latestUpdated
                 )
             )
 

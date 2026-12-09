@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,14 +43,18 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -58,6 +63,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -77,6 +83,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,6 +112,8 @@ import com.reelfin.android.data.InstallLaunchStatus
 import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.data.JellyfinItem
 import com.reelfin.android.data.MediaOrigin
+import com.reelfin.android.data.OfflineDownloadManager
+import com.reelfin.android.data.PlaybackPreferences
 import com.reelfin.android.data.QuickConnectAuthRequest
 import com.reelfin.android.data.ServerSession
 import com.reelfin.android.data.SessionManager
@@ -113,6 +122,7 @@ import com.reelfin.android.data.UnifiedMediaItem
 import com.reelfin.android.data.UnifiedMediaMapper
 import com.reelfin.android.data.UpdateDownloadProgress
 import com.reelfin.android.smb.IndexedSmbFolder
+import com.reelfin.android.smb.OfflineDownloadRecord
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbLibraryScraper
 import com.reelfin.android.smb.SmbScrapeProgress
@@ -157,6 +167,8 @@ private sealed interface AppRoute {
     data class ConnectJellyfin(val mode: AppSourceMode) : AppRoute
     data class SmbSetup(val mode: AppSourceMode) : AppRoute
     data class Main(val mode: AppSourceMode, val session: ServerSession?) : AppRoute
+    data class CollectionDetail(val session: ServerSession?, val collection: UnifiedMediaItem) : AppRoute
+    data object Downloads : AppRoute
     data class Detail(val mode: AppSourceMode, val session: ServerSession?, val item: UnifiedMediaItem) : AppRoute
     data class Player(val session: ServerSession?, val playback: ActivePlayback) : AppRoute
 }
@@ -173,7 +185,11 @@ fun ReelFinApp(
     val scope = rememberCoroutineScope()
 
     var sourceMode by remember { mutableStateOf(sessionManager.loadSourceMode()) }
+    var savedSessions by remember { mutableStateOf(sessionManager.loadSavedSessions()) }
     var session by remember { mutableStateOf(sessionManager.loadSession()) }
+    var addingNewAccount by remember { mutableStateOf(false) }
+    var playbackPreferences by remember { mutableStateOf(sessionManager.loadPlaybackPreferences()) }
+    var showPreferencesDialog by remember { mutableStateOf(false) }
     var smbShares by remember { mutableStateOf(sessionManager.loadSmbShares()) }
     var indexedFolders by remember { mutableStateOf(smbDb.getIndexedFolders()) }
     var smbSetupDismissed by remember { mutableStateOf(smbShares.isNotEmpty()) }
@@ -184,6 +200,9 @@ fun ReelFinApp(
     var resumeItems by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
     var nextUpItems by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
     var libraryItems by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
+    var collections by remember { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
+    var selectedCollection by remember { mutableStateOf<UnifiedMediaItem?>(null) }
+    var showDownloadsScreen by remember { mutableStateOf(false) }
     var selectedItem by remember { mutableStateOf<UnifiedMediaItem?>(null) }
     var activePlayback by remember { mutableStateOf<ActivePlayback?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -194,6 +213,8 @@ fun ReelFinApp(
     var scrapeProgress by remember { mutableStateOf(SmbScrapeProgress()) }
     var hasAutoBackfilled by remember { mutableStateOf(false) }
 
+    val offlineDownloads by OfflineDownloadManager.downloads.collectAsState()
+
     // In-app automatic updater state
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -202,7 +223,13 @@ fun ReelFinApp(
     var updateProgress by remember { mutableStateOf(UpdateDownloadProgress()) }
     var installLaunchStatus by remember { mutableStateOf<InstallLaunchStatus?>(null) }
 
+    fun updatePlaybackPreferences(next: PlaybackPreferences) {
+        playbackPreferences = next
+        sessionManager.savePlaybackPreferences(next)
+    }
+
     LaunchedEffect(Unit) {
+        OfflineDownloadManager.initialize(context)
         val latest = AppUpdater.checkForUpdate()
         if (latest != null) {
             availableUpdate = latest
@@ -288,6 +315,7 @@ fun ReelFinApp(
         val combinedResume = mutableListOf<UnifiedMediaItem>()
         val combinedNextUp = mutableListOf<UnifiedMediaItem>()
         val combinedLibrary = mutableListOf<UnifiedMediaItem>()
+        val combinedCollections = mutableListOf<UnifiedMediaItem>()
 
         // 1. Load local SMB scraped catalog instantaneously from SQLite
         if (wantsSmb) {
@@ -300,7 +328,7 @@ fun ReelFinApp(
             combinedLibrary.addAll(smbProjection.libraryItems)
         }
 
-        // 2. Load Jellyfin shelves if signed in
+        // 2. Load Jellyfin shelves & Box Set Collections if signed in
         if (wantsJellyfin && activeSession != null) {
             runCatching {
                 val service = JellyfinClient.createService(activeSession.serverUrl)
@@ -313,10 +341,15 @@ fun ReelFinApp(
                 }.getOrDefault(emptyList())
                 val jfLibrary = service.getLibraryItems(auth, activeSession.userId).items
                     .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                val jfCollections = runCatching {
+                    service.getCollections(auth, activeSession.userId).items
+                        .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                }.getOrDefault(emptyList())
 
                 combinedResume.addAll(0, jfResume)
                 combinedNextUp.addAll(0, jfNextUp)
                 combinedLibrary.addAll(0, jfLibrary)
+                combinedCollections.addAll(jfCollections)
             }.onFailure { err ->
                 if (!wantsSmb || combinedLibrary.isEmpty()) {
                     loadError = err.message ?: "Could not reach ${activeSession.serverName}"
@@ -327,12 +360,24 @@ fun ReelFinApp(
         resumeItems = combinedResume
         nextUpItems = combinedNextUp
         libraryItems = combinedLibrary
+        collections = combinedCollections
         loading = false
     }
 
     fun startPlayback(target: UnifiedMediaItem, explicitNext: UnifiedMediaItem? = null) {
         scope.launch {
             runCatching {
+                // Direct offline file playback (from Downloads screen)
+                if (target.origin == MediaOrigin.OFFLINE || !target.localFilePath.isNullOrBlank()) {
+                    activePlayback = ActivePlayback(target, explicitNext)
+                    return@runCatching
+                }
+
+                // Prefer locally downloaded offline copy automatically when available
+                val localCopy = if (target.type != "Series") {
+                    OfflineDownloadManager.getCompletedDownload(target.id)
+                } else null
+
                 if (target.origin == MediaOrigin.SMB) {
                     if (target.type == "Series") {
                         val eps = target.smbEpisodes
@@ -340,13 +385,42 @@ fun ReelFinApp(
                         if (firstToPlay != null) {
                             val idx = eps.indexOfFirst { it.id == firstToPlay.id }
                             val nextEp = if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
-                            activePlayback = ActivePlayback(firstToPlay, nextEp)
+                            val epOffline = OfflineDownloadManager.getCompletedDownload(firstToPlay.id)
+                            val playable = if (epOffline != null) {
+                                firstToPlay.copy(
+                                    origin = MediaOrigin.OFFLINE,
+                                    localFilePath = epOffline.localVideoPath,
+                                    localSubtitlePath = epOffline.localSubtitlePath
+                                )
+                            } else firstToPlay
+                            activePlayback = ActivePlayback(playable, nextEp)
                         }
                     } else {
                         val nextEp = explicitNext ?: findNextSmbEpisode(target, smbDb, smbShares)
-                        activePlayback = ActivePlayback(target, nextEp)
+                        val playable = if (localCopy != null) {
+                            target.copy(
+                                origin = MediaOrigin.OFFLINE,
+                                localFilePath = localCopy.localVideoPath,
+                                localSubtitlePath = localCopy.localSubtitlePath
+                            )
+                        } else target
+                        activePlayback = ActivePlayback(playable, nextEp)
                     }
                 } else {
+                    if (localCopy != null) {
+                        val nextEp = explicitNext ?: if (activeSession != null && target.jellyfinItem != null) {
+                            findNextJellyfinEpisode(activeSession, target.jellyfinItem)
+                        } else null
+                        activePlayback = ActivePlayback(
+                            target.copy(
+                                origin = MediaOrigin.OFFLINE,
+                                localFilePath = localCopy.localVideoPath,
+                                localSubtitlePath = localCopy.localSubtitlePath
+                            ),
+                            nextEp
+                        )
+                        return@runCatching
+                    }
                     val sess = activeSession ?: return@runCatching
                     val jf = target.jellyfinItem ?: return@runCatching
                     if (jf.type == "Series") {
@@ -362,7 +436,16 @@ fun ReelFinApp(
                             val nextEp = if (idx >= 0 && idx + 1 < pool.size) {
                                 UnifiedMediaMapper.fromJellyfin(sess, pool[idx + 1])
                             } else null
-                            activePlayback = ActivePlayback(UnifiedMediaMapper.fromJellyfin(sess, firstToPlay), nextEp)
+                            val mappedFirst = UnifiedMediaMapper.fromJellyfin(sess, firstToPlay)
+                            val epOffline = OfflineDownloadManager.getCompletedDownload(mappedFirst.id)
+                            val playable = if (epOffline != null) {
+                                mappedFirst.copy(
+                                    origin = MediaOrigin.OFFLINE,
+                                    localFilePath = epOffline.localVideoPath,
+                                    localSubtitlePath = epOffline.localSubtitlePath
+                                )
+                            } else mappedFirst
+                            activePlayback = ActivePlayback(playable, nextEp)
                         }
                     } else {
                         val nextEp = explicitNext ?: findNextJellyfinEpisode(sess, jf)
@@ -429,12 +512,22 @@ fun ReelFinApp(
     val currentRoute: AppRoute = when {
         activeMode == null -> AppRoute.Onboarding
         activePlayback != null -> AppRoute.Player(activeSession, activePlayback!!)
+        addingNewAccount -> AppRoute.ConnectJellyfin(activeMode)
+        showDownloadsScreen -> AppRoute.Downloads
         selectedItem != null -> AppRoute.Detail(activeMode, activeSession, selectedItem!!)
+        selectedCollection != null -> AppRoute.CollectionDetail(activeSession, selectedCollection!!)
         (activeMode == AppSourceMode.JELLYFIN || (activeMode == AppSourceMode.BOTH && !jellyfinSetupSkipped)) && activeSession == null ->
             AppRoute.ConnectJellyfin(activeMode)
         (activeMode == AppSourceMode.SMB || activeMode == AppSourceMode.BOTH) && !smbSetupDismissed && smbShares.isEmpty() ->
             AppRoute.SmbSetup(activeMode)
         else -> AppRoute.Main(activeMode, activeSession)
+    }
+
+    val downloadBadgeCount = remember(offlineDownloads) {
+        offlineDownloads.values.count {
+            it.status == OfflineDownloadRecord.STATUS_DOWNLOADING ||
+                it.status == OfflineDownloadRecord.STATUS_COMPLETED
+        }
     }
 
     AnimatedContent(
@@ -443,9 +536,9 @@ fun ReelFinApp(
             when {
                 targetState is AppRoute.Player || initialState is AppRoute.Player ->
                     fadeIn(tween(240)) togetherWith fadeOut(tween(200))
-                targetState is AppRoute.Detail ->
+                targetState is AppRoute.Detail || targetState is AppRoute.CollectionDetail || targetState is AppRoute.Downloads ->
                     (fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 10 }) togetherWith fadeOut(tween(180))
-                initialState is AppRoute.Detail ->
+                initialState is AppRoute.Detail || initialState is AppRoute.CollectionDetail || initialState is AppRoute.Downloads ->
                     fadeIn(tween(200)) togetherWith (fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 12 })
                 else -> fadeIn(tween(220)) togetherWith fadeOut(tween(180))
             }
@@ -464,21 +557,37 @@ fun ReelFinApp(
                 }
             )
 
-            is AppRoute.ConnectJellyfin -> ConnectServerScreen(
-                sessionManager = sessionManager,
-                canSkipToSmb = route.mode == AppSourceMode.BOTH,
-                onChangeMode = {
-                    sessionManager.clearSourceMode()
-                    sourceMode = null
-                },
-                onSkipToSmb = {
-                    jellyfinSetupSkipped = true
-                },
-                onConnected = { saved ->
-                    sessionManager.saveSession(saved)
-                    session = saved
+            is AppRoute.ConnectJellyfin -> {
+                if (addingNewAccount) {
+                    BackHandler { addingNewAccount = false }
                 }
-            )
+                ConnectServerScreen(
+                    sessionManager = sessionManager,
+                    canSkipToSmb = !addingNewAccount && route.mode == AppSourceMode.BOTH,
+                    onChangeMode = {
+                        if (addingNewAccount) {
+                            addingNewAccount = false
+                        } else {
+                            sessionManager.clearSourceMode()
+                            sourceMode = null
+                        }
+                    },
+                    onSkipToSmb = {
+                        jellyfinSetupSkipped = true
+                    },
+                    onConnected = { saved ->
+                        sessionManager.saveSession(saved)
+                        savedSessions = sessionManager.loadSavedSessions()
+                        session = saved
+                        addingNewAccount = false
+                        collections = emptyList()
+                        libraryItems = emptyList()
+                        resumeItems = emptyList()
+                        nextUpItems = emptyList()
+                        refreshTrigger++
+                    }
+                )
+            }
 
             is AppRoute.SmbSetup -> SmbFoldersAndManagerScreen(
                 shares = smbShares,
@@ -519,6 +628,8 @@ fun ReelFinApp(
                 smbDb = smbDb,
                 initialItem = route.playback.item,
                 nextEpisode = route.playback.nextEpisode,
+                playbackPreferences = playbackPreferences,
+                onUpdatePreferences = ::updatePlaybackPreferences,
                 onPlayNext = { nextEp ->
                     scope.launch {
                         val following = if (nextEp.origin == MediaOrigin.SMB) {
@@ -526,7 +637,15 @@ fun ReelFinApp(
                         } else if (route.session != null && nextEp.jellyfinItem != null) {
                             findNextJellyfinEpisode(route.session, nextEp.jellyfinItem)
                         } else null
-                        activePlayback = ActivePlayback(item = nextEp, nextEpisode = following)
+                        val offlineNext = OfflineDownloadManager.getCompletedDownload(nextEp.id)
+                        val playableNext = if (offlineNext != null) {
+                            nextEp.copy(
+                                origin = MediaOrigin.OFFLINE,
+                                localFilePath = offlineNext.localVideoPath,
+                                localSubtitlePath = offlineNext.localSubtitlePath
+                            )
+                        } else nextEp
+                        activePlayback = ActivePlayback(item = playableNext, nextEpisode = following)
                     }
                 },
                 onBack = {
@@ -534,6 +653,30 @@ fun ReelFinApp(
                     refreshTrigger++
                 }
             )
+
+            is AppRoute.CollectionDetail -> {
+                BackHandler { selectedCollection = null }
+                CollectionDetailScreen(
+                    jellyfinSession = route.session,
+                    collection = route.collection,
+                    onBack = { selectedCollection = null },
+                    onSelectItem = { item -> selectedItem = item }
+                )
+            }
+
+            AppRoute.Downloads -> {
+                BackHandler { showDownloadsScreen = false }
+                DownloadsScreen(
+                    downloads = offlineDownloads,
+                    onBack = { showDownloadsScreen = false },
+                    onPlayOffline = { rec ->
+                        startPlayback(OfflineDownloadManager.toPlayableMediaItem(rec))
+                    },
+                    onDeleteOrCancel = { id ->
+                        OfflineDownloadManager.cancelOrDeleteDownload(context, id)
+                    }
+                )
+            }
 
             is AppRoute.Detail -> {
                 BackHandler {
@@ -544,6 +687,13 @@ fun ReelFinApp(
                     jellyfinSession = route.session,
                     smbDb = smbDb,
                     initialItem = route.item,
+                    offlineDownloads = offlineDownloads,
+                    onStartDownload = { target ->
+                        OfflineDownloadManager.startDownload(context, target, route.session)
+                    },
+                    onCancelOrDeleteDownload = { id ->
+                        OfflineDownloadManager.cancelOrDeleteDownload(context, id)
+                    },
                     onBack = {
                         selectedItem = null
                         refreshTrigger++
@@ -630,9 +780,13 @@ fun ReelFinApp(
                                         resumeItems = filteredResume,
                                         nextUpItems = filteredNextUp,
                                         libraryItems = filteredLibrary,
+                                        collections = if (effectiveFilter == SourceFilter.SMB) emptyList() else collections,
+                                        downloadBadgeCount = downloadBadgeCount,
                                         onSelect = { selectedItem = it },
+                                        onSelectCollection = { selectedCollection = it },
                                         onPlay = { startPlayback(it) },
                                         onOpenFolders = { activeTab = NavTab.Folders },
+                                        onOpenDownloads = { showDownloadsScreen = true },
                                         onRefresh = {
                                             refreshTrigger++
                                             if (hasSmb && !scrapeProgress.isRunning) {
@@ -672,8 +826,10 @@ fun ReelFinApp(
                                         tab = tab,
                                         libraryItems = filteredLibrary,
                                         searchQuery = searchQuery,
+                                        downloadBadgeCount = downloadBadgeCount,
                                         onSearchQueryChange = { searchQuery = it },
                                         onSelect = { selectedItem = it },
+                                        onOpenDownloads = { showDownloadsScreen = true },
                                         onOpenAccount = { showSettingsDialog = true }
                                     )
                                 }
@@ -722,7 +878,7 @@ fun ReelFinApp(
         }
     }
 
-    // Unified Sources, Mode Switcher & Account Dialog
+    // Unified Sources, Multi-Profile Switcher, Playback Preferences & Account Dialog
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
@@ -730,7 +886,13 @@ fun ReelFinApp(
             shape = RoundedCornerShape(22.dp),
             title = { Text("Sources & Account", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text("Active Source Mode", color = TextSecondary, fontSize = 12.sp)
                     Row(
                         modifier = Modifier
@@ -747,7 +909,11 @@ fun ReelFinApp(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(if (active) CinemaAmber else Color.Transparent)
-                                    .clickable {
+                                    .bouncyClickable(
+                                        scaleDown = 0.96f,
+                                        focusShape = RoundedCornerShape(9.dp),
+                                        focusScale = 1.02f
+                                    ) {
                                         sessionManager.saveSourceMode(m)
                                         sourceMode = m
                                         jellyfinSetupSkipped = false
@@ -776,10 +942,119 @@ fun ReelFinApp(
                         }
                     }
 
-                    if (activeSession != null) {
-                        Spacer(Modifier.height(2.dp))
-                        Text("Jellyfin: ${activeSession.serverName}", color = CinemaAmber, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text("${activeSession.username} · ${activeSession.serverUrl}", color = TextSecondary, fontSize = 11.sp)
+                    // Multi-Server & User Profile Switcher
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Jellyfin Servers & Profiles", color = TextSecondary, fontSize = 12.sp)
+                        Surface(
+                            color = CinemaAmber.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.bouncyClickable(focusShape = RoundedCornerShape(8.dp)) {
+                                if (sourceMode == AppSourceMode.SMB) {
+                                    sessionManager.saveSourceMode(AppSourceMode.BOTH)
+                                    sourceMode = AppSourceMode.BOTH
+                                }
+                                showSettingsDialog = false
+                                addingNewAccount = true
+                            }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("Add Account", color = CinemaAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (savedSessions.isEmpty()) {
+                        Text("No Jellyfin account connected yet.", color = TextMuted, fontSize = 11.5.sp)
+                    } else {
+                        savedSessions.forEach { profile ->
+                            val isCurrent = activeSession?.profileKey == profile.profileKey
+                            Surface(
+                                color = if (isCurrent) CinemaAmber.copy(alpha = 0.14f) else CarbonElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isCurrent) CinemaAmber.copy(alpha = 0.55f) else HairlineBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bouncyClickable(focusShape = RoundedCornerShape(12.dp)) {
+                                        if (!isCurrent) {
+                                            val switched = sessionManager.switchActiveSession(profile.profileKey)
+                                            if (switched != null) {
+                                                session = switched
+                                                collections = emptyList()
+                                                libraryItems = emptyList()
+                                                resumeItems = emptyList()
+                                                nextUpItems = emptyList()
+                                                refreshTrigger++
+                                            }
+                                            showSettingsDialog = false
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${profile.username} · ${profile.serverName}",
+                                            color = if (isCurrent) CinemaAmber else TextPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = profile.serverUrl,
+                                            color = TextSecondary,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isCurrent) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Active",
+                                            tint = CinemaAmber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val nextActive = sessionManager.removeSavedSession(profile.profileKey)
+                                            savedSessions = sessionManager.loadSavedSessions()
+                                            session = nextActive
+                                            collections = emptyList()
+                                            libraryItems = emptyList()
+                                            resumeItems = emptyList()
+                                            nextUpItems = emptyList()
+                                            refreshTrigger++
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove profile",
+                                            tint = Color(0xFFF87171),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (sourceMode == AppSourceMode.SMB || sourceMode == AppSourceMode.BOTH) {
@@ -790,7 +1065,89 @@ fun ReelFinApp(
                         )
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    // Playback Preferences & Defaults shortcut
+                    Surface(
+                        color = CarbonElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bouncyClickable(focusShape = RoundedCornerShape(12.dp)) {
+                                showSettingsDialog = false
+                                showPreferencesDialog = true
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = null,
+                                tint = CinemaAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Playback Preferences",
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Languages · Subtitles · Skip -${playbackPreferences.skipBackSeconds}s/+${playbackPreferences.skipForwardSeconds}s · Boost",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Offline Downloads Hub shortcut (Phones & Tablets)
+                    if (!isTv) {
+                        val readyCount = offlineDownloads.values.count { it.status == OfflineDownloadRecord.STATUS_COMPLETED }
+                        Surface(
+                            color = CarbonElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bouncyClickable(focusShape = RoundedCornerShape(12.dp)) {
+                                    showSettingsDialog = false
+                                    showDownloadsScreen = true
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    tint = CinemaAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Offline Downloads",
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "$readyCount ready · ${OfflineDownloadManager.formatBytes(OfflineDownloadManager.totalUsedBytes())}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         color = CarbonElevated,
                         shape = RoundedCornerShape(12.dp),
@@ -862,28 +1219,18 @@ fun ReelFinApp(
                 }
             },
             confirmButton = {
-                if (activeSession != null) {
-                    TextButton(onClick = {
-                        showSettingsDialog = false
-                        sessionManager.clearSession()
-                        session = null
-                        if (sourceMode == AppSourceMode.JELLYFIN) {
-                            libraryItems = emptyList()
-                            resumeItems = emptyList()
-                            nextUpItems = emptyList()
-                        } else {
-                            refreshTrigger++
-                        }
-                    }) {
-                        Text("Sign Out Jellyfin", color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            },
-            dismissButton = {
                 TextButton(onClick = { showSettingsDialog = false }) {
-                    Text("Done", color = TextPrimary)
+                    Text("Done", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
                 }
             }
+        )
+    }
+
+    if (showPreferencesDialog) {
+        PlaybackPreferencesDialog(
+            prefs = playbackPreferences,
+            onUpdate = ::updatePlaybackPreferences,
+            onDismiss = { showPreferencesDialog = false }
         )
     }
 
@@ -1173,9 +1520,13 @@ private fun HomeScreen(
     resumeItems: List<UnifiedMediaItem>,
     nextUpItems: List<UnifiedMediaItem>,
     libraryItems: List<UnifiedMediaItem>,
+    collections: List<UnifiedMediaItem>,
+    downloadBadgeCount: Int,
     onSelect: (UnifiedMediaItem) -> Unit,
+    onSelectCollection: (UnifiedMediaItem) -> Unit,
     onPlay: (UnifiedMediaItem) -> Unit,
     onOpenFolders: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAccount: () -> Unit
 ) {
@@ -1183,6 +1534,9 @@ private fun HomeScreen(
     val horizontalPad = if (isTv) 32.dp else 20.dp
     val posterWidth = if (isTv) 156.dp else 132.dp
     val featured = remember(libraryItems) { libraryItems.take(5) }
+    val recentlyAdded = remember(libraryItems) {
+        libraryItems.sortedByDescending { it.dateAddedMs }.take(15)
+    }
     val movies = remember(libraryItems) { libraryItems.filter { it.type == "Movie" } }
     val series = remember(libraryItems) { libraryItems.filter { it.type == "Series" } }
     val favorites = remember(libraryItems) { libraryItems.filter { it.isFavorite } }
@@ -1327,6 +1681,42 @@ private fun HomeScreen(
                     }
                 }
 
+                if (recentlyAdded.isNotEmpty()) {
+                    item {
+                        SectionTitle("Recently Added")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp)
+                        ) {
+                            items(recentlyAdded, key = { "recent-${it.id}" }) { item ->
+                                ModernPosterCard(
+                                    item = item,
+                                    modifier = Modifier.width(posterWidth),
+                                    onClick = { onSelect(item) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (collections.isNotEmpty()) {
+                    item {
+                        SectionTitle("Collections & Box Sets")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp)
+                        ) {
+                            items(collections, key = { "col-${it.id}" }) { col ->
+                                CollectionShelfCard(
+                                    collection = col,
+                                    modifier = Modifier.width(if (isTv) 280.dp else 236.dp),
+                                    onClick = { onSelectCollection(col) }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (movies.isNotEmpty()) {
                     item {
                         SectionTitle("Movies")
@@ -1406,6 +1796,31 @@ private fun HomeScreen(
                         letterSpacing = (-0.5).sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box {
+                            GlassIconButton(
+                                icon = Icons.Default.Download,
+                                contentDescription = "Offline downloads",
+                                tint = if (downloadBadgeCount > 0) CinemaAmber else TextPrimary,
+                                onClick = onOpenDownloads
+                            )
+                            if (downloadBadgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(CinemaAmber),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = downloadBadgeCount.coerceAtMost(9).toString(),
+                                        color = ObsidianBg,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
                         GlassIconButton(
                             icon = Icons.Default.Refresh,
                             contentDescription = "Refresh",
@@ -1572,13 +1987,16 @@ private fun BrowseScreen(
     tab: NavTab,
     libraryItems: List<UnifiedMediaItem>,
     searchQuery: String,
+    downloadBadgeCount: Int,
     onSearchQueryChange: (String) -> Unit,
     onSelect: (UnifiedMediaItem) -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenAccount: () -> Unit
 ) {
     val isTv = LocalIsTv.current
     val horizontalPad = if (isTv) 32.dp else 20.dp
     var selectedGenre by remember(tab) { mutableStateOf("All") }
+    var sortOption by remember(tab) { mutableStateOf(LibrarySortOption.NEWEST) }
 
     val baseItems = remember(tab, libraryItems) {
         when (tab) {
@@ -1593,13 +2011,25 @@ private fun BrowseScreen(
         listOf("All") + baseItems.flatMap { it.genres }.distinct().sorted().take(12)
     }
 
-    val filtered = remember(baseItems, selectedGenre, searchQuery) {
-        baseItems.filter { item ->
+    val filtered = remember(baseItems, selectedGenre, searchQuery, sortOption, tab) {
+        val matched = baseItems.filter { item ->
             val genreOk = selectedGenre == "All" || item.genres.contains(selectedGenre)
             val queryOk = searchQuery.isBlank() ||
                 item.name.contains(searchQuery, ignoreCase = true) ||
                 item.genres.any { it.contains(searchQuery, ignoreCase = true) }
-            genreOk && queryOk
+            val unwatchedOk = sortOption != LibrarySortOption.UNWATCHED || !item.isPlayed
+            genreOk && queryOk && unwatchedOk
+        }
+        if (tab == NavTab.Movies || tab == NavTab.Series) {
+            when (sortOption) {
+                LibrarySortOption.NEWEST -> matched.sortedByDescending { it.dateAddedMs }
+                LibrarySortOption.TITLE_AZ -> matched.sortedBy { it.name.lowercase() }
+                LibrarySortOption.YEAR_DESC -> matched.sortedByDescending { it.productionYear ?: 0 }
+                LibrarySortOption.RATING_DESC -> matched.sortedByDescending { it.communityRating ?: 0.0 }
+                LibrarySortOption.UNWATCHED -> matched.sortedByDescending { it.dateAddedMs }
+            }
+        } else {
+            matched
         }
     }
 
@@ -1621,12 +2051,20 @@ private fun BrowseScreen(
                 color = TextPrimary
             )
             if (!isTv) {
-                GlassIconButton(
-                    icon = Icons.Default.AccountCircle,
-                    contentDescription = "Sources and account",
-                    tint = CinemaAmber,
-                    onClick = onOpenAccount
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassIconButton(
+                        icon = Icons.Default.Download,
+                        contentDescription = "Offline downloads",
+                        tint = if (downloadBadgeCount > 0) CinemaAmber else TextPrimary,
+                        onClick = onOpenDownloads
+                    )
+                    GlassIconButton(
+                        icon = Icons.Default.AccountCircle,
+                        contentDescription = "Sources and account",
+                        tint = CinemaAmber,
+                        onClick = onOpenAccount
+                    )
+                }
             }
         }
 
@@ -1660,6 +2098,41 @@ private fun BrowseScreen(
                     .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
             )
             Spacer(Modifier.height(12.dp))
+        }
+
+        if (tab == NavTab.Movies || tab == NavTab.Series) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = horizontalPad),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
+                items(LibrarySortOption.entries) { opt ->
+                    val active = sortOption == opt
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) CinemaAmber.copy(alpha = 0.2f) else CarbonSurface)
+                            .border(
+                                1.dp,
+                                if (active) CinemaAmber else HairlineBorder,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .bouncyClickable(
+                                scaleDown = 0.95f,
+                                focusShape = RoundedCornerShape(10.dp),
+                                focusScale = 1.05f
+                            ) { sortOption = opt }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = opt.label,
+                            color = if (active) CinemaAmber else TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
 
         if (genres.size > 2) {
@@ -1846,7 +2319,7 @@ private fun SectionTitle(title: String) {
 }
 
 @Composable
-private fun ModernPosterCard(
+internal fun ModernPosterCard(
     item: UnifiedMediaItem,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -1965,6 +2438,9 @@ private fun DetailScreen(
     jellyfinSession: ServerSession?,
     smbDb: SmbCatalogDatabase,
     initialItem: UnifiedMediaItem,
+    offlineDownloads: Map<String, OfflineDownloadRecord>,
+    onStartDownload: (UnifiedMediaItem) -> Unit,
+    onCancelOrDeleteDownload: (String) -> Unit,
     onBack: () -> Unit,
     onPlay: (UnifiedMediaItem, UnifiedMediaItem?) -> Unit,
     onMetadataUpdated: () -> Unit
@@ -2328,6 +2804,17 @@ private fun DetailScreen(
                         }
                     }
 
+                    // Offline Download action for Movies on Android Phones & Tablets
+                    if (!isTv && item.type != "Series") {
+                        Spacer(Modifier.height(10.dp))
+                        DownloadActionButton(
+                            record = offlineDownloads[item.id],
+                            onStartDownload = { onStartDownload(item) },
+                            onCancelOrDelete = { onCancelOrDeleteDownload(item.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     // Nova-style manual key-free "Fix Match" action for SMB items
                     if (isSmb) {
                         Spacer(Modifier.height(10.dp))
@@ -2654,6 +3141,14 @@ private fun DetailScreen(
                                         modifier = Modifier.padding(top = 3.dp)
                                     )
                                 }
+                            }
+                            if (!isTv) {
+                                Spacer(Modifier.width(8.dp))
+                                EpisodeDownloadIconButton(
+                                    record = offlineDownloads[ep.id],
+                                    onStartDownload = { onStartDownload(ep) },
+                                    onCancelOrDelete = { onCancelOrDeleteDownload(ep.id) }
+                                )
                             }
                         }
                     }

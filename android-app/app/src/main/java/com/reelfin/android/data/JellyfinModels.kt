@@ -114,7 +114,9 @@ data class JellyfinItem(
     @SerializedName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
     @SerializedName("Chapters") val chapters: List<ChapterInfo>? = null,
     @SerializedName("People") val people: List<PersonInfo>? = null,
-    @SerializedName("UserData") val userData: UserItemData? = null
+    @SerializedName("UserData") val userData: UserItemData? = null,
+    @SerializedName("DateCreated") val dateCreated: String? = null,
+    @SerializedName("ChildCount") val childCount: Int? = null
 ) {
     val id: String get() = rawId.orEmpty()
     val name: String get() = rawName?.takeIf { it.isNotBlank() } ?: "Untitled"
@@ -211,6 +213,24 @@ data class PlaybackProgressPayload(
     @SerializedName("CanSeek") val canSeek: Boolean = true
 )
 
+data class MediaSegmentsResponse(
+    @SerializedName("Items") private val rawItems: List<MediaSegmentInfo>? = null
+) {
+    val items: List<MediaSegmentInfo> get() = rawItems.orEmpty()
+}
+
+data class MediaSegmentInfo(
+    @SerializedName("Id") val id: String? = null,
+    @SerializedName("ItemId") val itemId: String? = null,
+    @SerializedName("Type") private val rawType: String? = null,
+    @SerializedName("StartTicks") val startTicks: Long = 0L,
+    @SerializedName("EndTicks") val endTicks: Long = 0L
+) {
+    val type: String get() = rawType.orEmpty()
+    val startMs: Long get() = startTicks / 10_000L
+    val endMs: Long get() = endTicks / 10_000L
+}
+
 data class ServerSession(
     val serverUrl: String,
     val serverName: String,
@@ -218,4 +238,7 @@ data class ServerSession(
     val username: String,
     val accessToken: String,
     val deviceId: String
-)
+) {
+    val profileKey: String
+        get() = "${serverUrl.trimEnd('/').lowercase()}|$userId"
+}

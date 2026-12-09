@@ -30,6 +30,21 @@ data class SmbShareConfig(
     val isGuest: Boolean = false
 )
 
+data class PlaybackPreferences(
+    val preferredAudioLanguage: String = "auto",
+    val preferredSubtitleLanguage: String = "off",
+    val autoPlayNextEpisode: Boolean = true,
+    val autoSkipIntro: Boolean = false,
+    val skipBackSeconds: Int = 10,
+    val skipForwardSeconds: Int = 30,
+    val tvAutoFrameRate: Boolean = true,
+    val audioBoostDb: Int = 0,
+    val subtitleSizeScale: Float = 1.0f,
+    val subtitleColorKey: String = "white", // "white", "amber", "yellow", "cyan"
+    val subtitleBgStyle: String = "frosted", // "none", "frosted", "solid"
+    val subtitleBottomPadding: Float = 0.11f // 0.06f (low), 0.11f (default), 0.18f (high)
+)
+
 class SessionManager(context: Context) {
     private val appContext = context.applicationContext
     private val gson = Gson()
@@ -76,22 +91,34 @@ class SessionManager(context: Context) {
         prefs.edit().remove(KEY_SOURCE_MODE).apply()
     }
 
-    // --- Jellyfin session ---
+    // --- Multi-Server & Multi-Profile Jellyfin sessions ---
 
-    fun saveSession(session: ServerSession) {
-        prefs.edit()
-            .putString(KEY_SERVER_URL, session.serverUrl)
-            .putString(KEY_SERVER_NAME, session.serverName)
-            .putString(KEY_USER_ID, session.userId)
-            .putString(KEY_USERNAME, session.username)
-            .putString(KEY_ACCESS_TOKEN, session.accessToken)
-            .putString(KEY_DEVICE_ID, session.deviceId)
-            .putString(KEY_LAST_URL, session.serverUrl)
-            .putString(KEY_LAST_USER, session.username)
-            .apply()
+    fun loadSavedSessions(): List<ServerSession> {
+        val raw = prefs.getString(KEY_SAVED_SESSIONS, null)
+        val parsed = if (!raw.isNullOrBlank()) {
+            runCatching {
+                val type = object : TypeToken<List<ServerSession>>() {}.type
+                gson.fromJson<List<ServerSession>>(raw, type) ?: emptyList()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        if (parsed.isNotEmpty()) return parsed
+
+        // Seamless one-time migration for upgraded users with a single legacy session
+        val legacy = loadLegacyActiveSession()
+        if (legacy != null) {
+            val migrated = listOf(legacy)
+            prefs.edit()
+                .putString(KEY_SAVED_SESSIONS, gson.toJson(migrated))
+                .putString(KEY_ACTIVE_PROFILE_KEY, legacy.profileKey)
+                .apply()
+            return migrated
+        }
+        return emptyList()
     }
 
-    fun loadSession(): ServerSession? {
+    private fun loadLegacyActiveSession(): ServerSession? {
         val serverUrl = prefs.getString(KEY_SERVER_URL, null)
         val userId = prefs.getString(KEY_USER_ID, null)
         val accessToken = prefs.getString(KEY_ACCESS_TOKEN, null)
@@ -108,19 +135,91 @@ class SessionManager(context: Context) {
         )
     }
 
+    private fun writeActiveSessionFields(session: ServerSession?) {
+        val editor = prefs.edit()
+        if (session == null) {
+            editor
+                .remove(KEY_SERVER_URL)
+                .remove(KEY_SERVER_NAME)
+                .remove(KEY_USER_ID)
+                .remove(KEY_USERNAME)
+                .remove(KEY_ACCESS_TOKEN)
+                .remove(KEY_ACTIVE_PROFILE_KEY)
+        } else {
+            editor
+                .putString(KEY_SERVER_URL, session.serverUrl)
+                .putString(KEY_SERVER_NAME, session.serverName)
+                .putString(KEY_USER_ID, session.userId)
+                .putString(KEY_USERNAME, session.username)
+                .putString(KEY_ACCESS_TOKEN, session.accessToken)
+                .putString(KEY_DEVICE_ID, session.deviceId)
+                .putString(KEY_LAST_URL, session.serverUrl)
+                .putString(KEY_LAST_USER, session.username)
+                .putString(KEY_ACTIVE_PROFILE_KEY, session.profileKey)
+        }
+        editor.apply()
+    }
+
+    fun saveSession(session: ServerSession) {
+        val existing = loadSavedSessions().filterNot { it.profileKey == session.profileKey }
+        val updated = existing + session
+        prefs.edit().putString(KEY_SAVED_SESSIONS, gson.toJson(updated)).apply()
+        writeActiveSessionFields(session)
+    }
+
+    fun loadSession(): ServerSession? {
+        val saved = loadSavedSessions()
+        val activeKey = prefs.getString(KEY_ACTIVE_PROFILE_KEY, null)
+        if (!activeKey.isNullOrBlank()) {
+            saved.firstOrNull { it.profileKey == activeKey }?.let { return it }
+        }
+        return loadLegacyActiveSession() ?: saved.firstOrNull()
+    }
+
+    fun switchActiveSession(profileKey: String): ServerSession? {
+        val target = loadSavedSessions().firstOrNull { it.profileKey == profileKey } ?: return null
+        writeActiveSessionFields(target)
+        return target
+    }
+
+    fun removeSavedSession(profileKey: String): ServerSession? {
+        val remaining = loadSavedSessions().filterNot { it.profileKey == profileKey }
+        prefs.edit().putString(KEY_SAVED_SESSIONS, gson.toJson(remaining)).apply()
+        val currentActiveKey = prefs.getString(KEY_ACTIVE_PROFILE_KEY, null)
+        return if (currentActiveKey == profileKey) {
+            val next = remaining.firstOrNull()
+            writeActiveSessionFields(next)
+            next
+        } else {
+            loadSession()
+        }
+    }
+
     fun clearSession() {
-        prefs.edit()
-            .remove(KEY_SERVER_URL)
-            .remove(KEY_SERVER_NAME)
-            .remove(KEY_USER_ID)
-            .remove(KEY_USERNAME)
-            .remove(KEY_ACCESS_TOKEN)
-            .apply()
+        val active = loadSession()
+        if (active != null) {
+            removeSavedSession(active.profileKey)
+        } else {
+            writeActiveSessionFields(null)
+        }
     }
 
     fun getLastServerUrl(): String = prefs.getString(KEY_LAST_URL, "") ?: ""
 
     fun getLastUsername(): String = prefs.getString(KEY_LAST_USER, "") ?: ""
+
+    // --- Playback Preferences & Subtitle Styling ---
+
+    fun loadPlaybackPreferences(): PlaybackPreferences {
+        val raw = prefs.getString(KEY_PLAYBACK_PREFS, null) ?: return PlaybackPreferences()
+        return runCatching {
+            gson.fromJson(raw, PlaybackPreferences::class.java) ?: PlaybackPreferences()
+        }.getOrDefault(PlaybackPreferences())
+    }
+
+    fun savePlaybackPreferences(playbackPrefs: PlaybackPreferences) {
+        prefs.edit().putString(KEY_PLAYBACK_PREFS, gson.toJson(playbackPrefs)).apply()
+    }
 
     // --- Encrypted SMB share credentials ---
 
@@ -159,5 +258,8 @@ class SessionManager(context: Context) {
         private const val KEY_LAST_URL = "last_url"
         private const val KEY_LAST_USER = "last_user"
         private const val KEY_SMB_SHARES = "smb_shares_json"
+        private const val KEY_SAVED_SESSIONS = "saved_jellyfin_sessions_json"
+        private const val KEY_ACTIVE_PROFILE_KEY = "active_jellyfin_profile_key"
+        private const val KEY_PLAYBACK_PREFS = "playback_preferences_json"
     }
 }

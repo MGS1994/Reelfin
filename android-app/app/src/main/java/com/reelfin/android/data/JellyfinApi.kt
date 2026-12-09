@@ -69,9 +69,38 @@ interface JellyfinService {
         @Query("SortBy") sortBy: String = "DateCreated",
         @Query("SortOrder") sortOrder: String = "Descending",
         @Query("SearchTerm") searchTerm: String? = null,
-        @Query("Limit") limit: Int = 100,
-        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines"
+        @Query("Limit") limit: Int = 120,
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines,DateCreated"
     ): ItemsResponse
+
+    @GET("Users/{userId}/Items")
+    suspend fun getCollections(
+        @Header("Authorization") authHeader: String,
+        @Path("userId") userId: String,
+        @Query("Recursive") recursive: Boolean = true,
+        @Query("IncludeItemTypes") includeItemTypes: String = "BoxSet",
+        @Query("SortBy") sortBy: String = "SortName",
+        @Query("SortOrder") sortOrder: String = "Ascending",
+        @Query("Limit") limit: Int = 60,
+        @Query("Fields") fields: String = "Overview,Genres,DateCreated,ChildCount,ImageTags"
+    ): ItemsResponse
+
+    @GET("Users/{userId}/Items")
+    suspend fun getCollectionItems(
+        @Header("Authorization") authHeader: String,
+        @Path("userId") userId: String,
+        @Query("ParentId") parentId: String,
+        @Query("SortBy") sortBy: String = "PremiereDate,ProductionYear,SortName",
+        @Query("SortOrder") sortOrder: String = "Ascending",
+        @Query("Limit") limit: Int = 100,
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines,DateCreated"
+    ): ItemsResponse
+
+    @GET("MediaSegments/{itemId}")
+    suspend fun getMediaSegments(
+        @Header("Authorization") authHeader: String,
+        @Path("itemId") itemId: String
+    ): MediaSegmentsResponse
 
     @GET("Users/{userId}/Items/{itemId}")
     suspend fun getItemDetail(

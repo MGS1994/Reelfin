@@ -52,6 +52,47 @@ data class SmbMediaRecord(
         get() = if (durationMs > 0L) ((positionMs.toDouble() / durationMs.toDouble()) * 100.0).coerceIn(0.0, 100.0) else 0.0
 }
 
+data class OfflineDownloadRecord(
+    val itemId: String,
+    val origin: String, // "JELLYFIN" or "SMB"
+    val title: String,
+    val mediaType: String, // "Movie" or "Episode"
+    val seriesName: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val overview: String? = null,
+    val year: Int? = null,
+    val resolutionLabel: String? = null,
+    val hdrLabel: String? = null,
+    val audioLabel: String? = null,
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val logoUrl: String = "",
+    val localVideoPath: String = "",
+    val localSubtitlePath: String? = null,
+    val totalBytes: Long = 0L,
+    val downloadedBytes: Long = 0L,
+    val status: String = STATUS_QUEUED, // QUEUED, DOWNLOADING, COMPLETED, FAILED
+    val errorMessage: String? = null,
+    val durationMs: Long = 0L,
+    val positionMs: Long = 0L,
+    val createdMs: Long = System.currentTimeMillis()
+) {
+    val progressFraction: Float
+        get() = when {
+            status == STATUS_COMPLETED -> 1f
+            totalBytes > 0L -> (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            else -> 0f
+        }
+
+    companion object {
+        const val STATUS_QUEUED = "QUEUED"
+        const val STATUS_DOWNLOADING = "DOWNLOADING"
+        const val STATUS_COMPLETED = "COMPLETED"
+        const val STATUS_FAILED = "FAILED"
+    }
+}
+
 /**
  * Zero-annotation-processor on-device SQLite store for Nova-style SMB indexed folders,
  * scraped movie/TV metadata, cached artwork paths, and local resume/watched/favorites state.
@@ -110,6 +151,7 @@ class SmbCatalogDatabase(context: Context) :
         )
         db.execSQL("CREATE INDEX idx_smb_media_share ON smb_media_items(share_id)")
         db.execSQL("CREATE INDEX idx_smb_media_series ON smb_media_items(series_key)")
+        createOfflineDownloadsTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -122,6 +164,42 @@ class SmbCatalogDatabase(context: Context) :
             runCatching { db.execSQL("ALTER TABLE smb_media_items ADD COLUMN hdr_format TEXT") }
             runCatching { db.execSQL("ALTER TABLE smb_media_items ADD COLUMN audio_format TEXT") }
         }
+        if (oldVersion < 4) {
+            createOfflineDownloadsTable(db)
+        }
+    }
+
+    private fun createOfflineDownloadsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS offline_downloads (
+                item_id TEXT PRIMARY KEY,
+                origin TEXT NOT NULL,
+                title TEXT NOT NULL,
+                media_type TEXT NOT NULL,
+                series_name TEXT,
+                season_number INTEGER,
+                episode_number INTEGER,
+                overview TEXT,
+                year INTEGER,
+                resolution_label TEXT,
+                hdr_label TEXT,
+                audio_label TEXT,
+                poster_url TEXT NOT NULL DEFAULT '',
+                backdrop_url TEXT NOT NULL DEFAULT '',
+                logo_url TEXT NOT NULL DEFAULT '',
+                local_video_path TEXT NOT NULL DEFAULT '',
+                local_subtitle_path TEXT,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                downloaded_bytes INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'QUEUED',
+                error_message TEXT,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                position_ms INTEGER NOT NULL DEFAULT 0,
+                created_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     // --- Indexed Folders ---
@@ -387,9 +465,113 @@ class SmbCatalogDatabase(context: Context) :
         )
     }
 
+    // --- Offline Downloads Catalog ---
+
+    @Synchronized
+    fun getAllDownloads(): List<OfflineDownloadRecord> {
+        val list = mutableListOf<OfflineDownloadRecord>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM offline_downloads ORDER BY created_ms DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readDownload(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun getDownloadById(itemId: String): OfflineDownloadRecord? {
+        readableDatabase.rawQuery(
+            "SELECT * FROM offline_downloads WHERE item_id = ? LIMIT 1",
+            arrayOf(itemId)
+        ).use { c ->
+            return if (c.moveToFirst()) readDownload(c) else null
+        }
+    }
+
+    @Synchronized
+    fun upsertDownload(r: OfflineDownloadRecord) {
+        val values = ContentValues().apply {
+            put("item_id", r.itemId)
+            put("origin", r.origin)
+            put("title", r.title)
+            put("media_type", r.mediaType)
+            put("series_name", r.seriesName)
+            if (r.seasonNumber != null) put("season_number", r.seasonNumber) else putNull("season_number")
+            if (r.episodeNumber != null) put("episode_number", r.episodeNumber) else putNull("episode_number")
+            put("overview", r.overview)
+            if (r.year != null) put("year", r.year) else putNull("year")
+            put("resolution_label", r.resolutionLabel)
+            put("hdr_label", r.hdrLabel)
+            put("audio_label", r.audioLabel)
+            put("poster_url", r.posterUrl)
+            put("backdrop_url", r.backdropUrl)
+            put("logo_url", r.logoUrl)
+            put("local_video_path", r.localVideoPath)
+            put("local_subtitle_path", r.localSubtitlePath)
+            put("total_bytes", r.totalBytes)
+            put("downloaded_bytes", r.downloadedBytes)
+            put("status", r.status)
+            put("error_message", r.errorMessage)
+            put("duration_ms", r.durationMs)
+            put("position_ms", r.positionMs)
+            put("created_ms", r.createdMs)
+        }
+        writableDatabase.insertWithOnConflict("offline_downloads", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
+    fun updateDownloadPlaybackPosition(itemId: String, positionMs: Long, durationMs: Long) {
+        val values = ContentValues().apply {
+            put("position_ms", positionMs.coerceAtLeast(0L))
+            if (durationMs > 0L) put("duration_ms", durationMs)
+        }
+        writableDatabase.update("offline_downloads", values, "item_id = ?", arrayOf(itemId))
+    }
+
+    @Synchronized
+    fun deleteDownload(itemId: String) {
+        writableDatabase.delete("offline_downloads", "item_id = ?", arrayOf(itemId))
+    }
+
+    private fun readDownload(c: android.database.Cursor): OfflineDownloadRecord {
+        fun optInt(col: String): Int? {
+            val idx = c.getColumnIndex(col)
+            return if (idx < 0 || c.isNull(idx)) null else c.getInt(idx)
+        }
+        return OfflineDownloadRecord(
+            itemId = c.getString(c.getColumnIndexOrThrow("item_id")),
+            origin = c.getString(c.getColumnIndexOrThrow("origin")),
+            title = c.getString(c.getColumnIndexOrThrow("title")),
+            mediaType = c.getString(c.getColumnIndexOrThrow("media_type")),
+            seriesName = c.getString(c.getColumnIndexOrThrow("series_name")),
+            seasonNumber = optInt("season_number"),
+            episodeNumber = optInt("episode_number"),
+            overview = c.getString(c.getColumnIndexOrThrow("overview")),
+            year = optInt("year"),
+            resolutionLabel = c.getString(c.getColumnIndexOrThrow("resolution_label")),
+            hdrLabel = c.getString(c.getColumnIndexOrThrow("hdr_label")),
+            audioLabel = c.getString(c.getColumnIndexOrThrow("audio_label")),
+            posterUrl = c.getString(c.getColumnIndexOrThrow("poster_url")) ?: "",
+            backdropUrl = c.getString(c.getColumnIndexOrThrow("backdrop_url")) ?: "",
+            logoUrl = c.getString(c.getColumnIndexOrThrow("logo_url")) ?: "",
+            localVideoPath = c.getString(c.getColumnIndexOrThrow("local_video_path")) ?: "",
+            localSubtitlePath = c.getString(c.getColumnIndexOrThrow("local_subtitle_path")),
+            totalBytes = c.getLong(c.getColumnIndexOrThrow("total_bytes")),
+            downloadedBytes = c.getLong(c.getColumnIndexOrThrow("downloaded_bytes")),
+            status = c.getString(c.getColumnIndexOrThrow("status")) ?: OfflineDownloadRecord.STATUS_QUEUED,
+            errorMessage = c.getString(c.getColumnIndexOrThrow("error_message")),
+            durationMs = c.getLong(c.getColumnIndexOrThrow("duration_ms")),
+            positionMs = c.getLong(c.getColumnIndexOrThrow("position_ms")),
+            createdMs = c.getLong(c.getColumnIndexOrThrow("created_ms"))
+        )
+    }
+
     companion object {
         private const val DB_NAME = "reelfin_smb_catalog.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
 
         fun makeItemId(shareId: String, relativePath: String): String =
             "smb:$shareId:${SmbClientManager.sanitizeRelativePath(relativePath)}"
