@@ -15,6 +15,14 @@
 -keep class com.reelfin.android.data.** { *; }
 -keep class com.reelfin.android.smb.** { *; }
 
+# Keep AndroidX ViewModel / AndroidViewModel constructors invoked via reflection by ViewModelProvider
+-keep class * extends androidx.lifecycle.ViewModel {
+    public <init>(...);
+}
+-keep class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
+}
+
 # Keep Gson TypeToken subclasses (used for SMB cast JSON deserialization)
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken

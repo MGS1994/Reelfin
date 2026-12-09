@@ -1,6 +1,5 @@
 package com.reelfin.android.data
 
-import android.net.Uri
 import com.reelfin.android.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -12,7 +11,11 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 interface JellyfinService {
@@ -191,6 +194,27 @@ data class ResolvedJellyfinStream(
 )
 
 object JellyfinClient {
+
+    /**
+     * Single shared OkHttpClient pooling sockets and dispatcher threads across API calls,
+     * ExoPlayer HTTP streaming, and offline downloads (derived via [newHttpClientBuilder]).
+     */
+    val sharedOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val serviceCache = ConcurrentHashMap<String, JellyfinService>()
+
+    fun newHttpClientBuilder(): OkHttpClient.Builder = sharedOkHttpClient.newBuilder()
+
+    internal fun encodeQueryParam(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
     fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
@@ -200,8 +224,9 @@ object JellyfinClient {
         } else {
             "http://$trimmed"
         }
-        val uri = Uri.parse(withScheme)
-        require(uri.scheme == "http" || uri.scheme == "https") {
+        val uri = runCatching { URI(withScheme) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase()
+        require(scheme == "http" || scheme == "https") {
             "Only http:// and https:// server addresses are supported."
         }
         return withScheme
@@ -218,26 +243,23 @@ object JellyfinClient {
 
     fun createService(serverUrl: String): JellyfinService {
         val normalized = normalizeUrl(serverUrl) + "/"
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
-
-        return Retrofit.Builder()
-            .baseUrl(normalized)
-            .client(okHttp)
-            .addConverterFactory(GsonConverterFactory.create())
-            .build()
-            .create(JellyfinService::class.java)
+        return serviceCache.computeIfAbsent(normalized) { baseUrl ->
+            Retrofit.Builder()
+                .baseUrl(baseUrl)
+                .client(sharedOkHttpClient)
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
+                .create(JellyfinService::class.java)
+        }
     }
 
     fun posterUrl(session: ServerSession, item: JellyfinItem): String {
-        val encodedToken = Uri.encode(session.accessToken)
+        val encodedToken = encodeQueryParam(session.accessToken)
         return "${session.serverUrl}/Items/${item.id}/Images/Primary?fillHeight=640&quality=90&api_key=$encodedToken"
     }
 
     fun backdropUrl(session: ServerSession, item: JellyfinItem): String {
-        val encodedToken = Uri.encode(session.accessToken)
+        val encodedToken = encodeQueryParam(session.accessToken)
         return when {
             !item.backdropImageTags.isNullOrEmpty() ->
                 "${session.serverUrl}/Items/${item.id}/Images/Backdrop/0?fillWidth=1280&quality=88&api_key=$encodedToken"
@@ -248,7 +270,7 @@ object JellyfinClient {
     }
 
     fun logoUrl(session: ServerSession, item: JellyfinItem): String {
-        val encodedToken = Uri.encode(session.accessToken)
+        val encodedToken = encodeQueryParam(session.accessToken)
         return when {
             !item.imageTags?.get("Logo").isNullOrBlank() ->
                 "${session.serverUrl}/Items/${item.id}/Images/Logo?maxWidth=480&quality=90&api_key=$encodedToken"
@@ -275,7 +297,7 @@ object JellyfinClient {
             full
         } else {
             val sep = if (full.contains("?")) "&" else "?"
-            "$full${sep}api_key=${Uri.encode(session.accessToken)}"
+            "$full${sep}api_key=${encodeQueryParam(session.accessToken)}"
         }
     }
 
@@ -307,9 +329,9 @@ object JellyfinClient {
      */
     fun directStreamUrls(session: ServerSession, item: JellyfinItem): List<Pair<String, String>> {
         val source = item.primaryMediaSource
-        val sourceId = Uri.encode(source?.id?.takeIf { it.isNotBlank() } ?: item.id)
-        val encodedToken = Uri.encode(session.accessToken)
-        val encodedDevice = Uri.encode(session.deviceId)
+        val sourceId = encodeQueryParam(source?.id?.takeIf { it.isNotBlank() } ?: item.id)
+        val encodedToken = encodeQueryParam(session.accessToken)
+        val encodedDevice = encodeQueryParam(session.deviceId)
         val ext = normalizeContainerExtension(source?.container)
 
         val list = mutableListOf<Pair<String, String>>()
@@ -326,7 +348,7 @@ object JellyfinClient {
     }
 
     fun itemDownloadUrl(session: ServerSession, item: JellyfinItem): String {
-        val encodedToken = Uri.encode(session.accessToken)
+        val encodedToken = encodeQueryParam(session.accessToken)
         return "${session.serverUrl}/Items/${item.id}/Download?api_key=$encodedToken"
     }
 
@@ -337,9 +359,9 @@ object JellyfinClient {
         audioStreamIndex: Int? = null,
         playSessionId: String = UUID.randomUUID().toString().replace("-", "")
     ): String {
-        val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
-        val encodedToken = Uri.encode(session.accessToken)
-        val encodedDevice = Uri.encode(session.deviceId)
+        val sourceId = encodeQueryParam(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
+        val encodedToken = encodeQueryParam(session.accessToken)
+        val encodedDevice = encodeQueryParam(session.deviceId)
         val audioParam = if (audioStreamIndex != null) "&AudioStreamIndex=$audioStreamIndex" else ""
         return "${session.serverUrl}/Videos/${item.id}/master.m3u8?MediaSourceId=$sourceId&PlaySessionId=$playSessionId&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&VideoBitrate=$maxBitrate&AudioBitrate=384000&DeviceId=$encodedDevice$audioParam&api_key=$encodedToken"
     }
@@ -443,8 +465,8 @@ object JellyfinClient {
         item: JellyfinItem,
         subtitleIndex: Int
     ): String {
-        val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
-        val encodedToken = Uri.encode(session.accessToken)
+        val sourceId = encodeQueryParam(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
+        val encodedToken = encodeQueryParam(session.accessToken)
         return "${session.serverUrl}/Videos/${item.id}/$sourceId/Subtitles/$subtitleIndex/Stream.vtt?api_key=$encodedToken"
     }
 }

@@ -45,10 +45,51 @@ object SmbNetworkScanner {
             }
         }
 
-        // 1. Start Android NSD (_smb._tcp.) discovery in parallel
+        // 1. Start Android NSD (_smb._tcp.) discovery in parallel with a serialized resolve queue
+        // (Android NsdManager rejects overlapping resolveService calls with FAILURE_ALREADY_ACTIVE)
         val nsdManager = runCatching {
             context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
         }.getOrNull()
+
+        val resolveLock = Any()
+        val pendingResolves = ArrayDeque<NsdServiceInfo>()
+        val queuedServiceNames = HashSet<String>()
+        var isResolving = false
+        var nsdStopped = false
+
+        fun resolveNextLocked() {
+            if (nsdManager == null || nsdStopped || isResolving) return
+            val next = pendingResolves.removeFirstOrNull() ?: return
+            isResolving = true
+            val started = runCatching {
+                @Suppress("DEPRECATION")
+                nsdManager.resolveService(next, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(si: NsdServiceInfo?, err: Int) {
+                        synchronized(resolveLock) {
+                            isResolving = false
+                            resolveNextLocked()
+                        }
+                    }
+
+                    override fun onServiceResolved(resolved: NsdServiceInfo?) {
+                        @Suppress("DEPRECATION")
+                        val hostAddr = resolved?.host?.hostAddress
+                        if (!hostAddr.isNullOrBlank()) {
+                            register(hostAddr, resolved.serviceName)
+                        }
+                        synchronized(resolveLock) {
+                            isResolving = false
+                            resolveNextLocked()
+                        }
+                    }
+                })
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                isResolving = false
+                resolveNextLocked()
+            }
+        }
 
         var nsdListener: NsdManager.DiscoveryListener? = null
         if (nsdManager != null) {
@@ -60,16 +101,13 @@ object SmbNetworkScanner {
                 override fun onServiceLost(serviceInfo: NsdServiceInfo?) {}
                 override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
                     val info = serviceInfo ?: return
-                    runCatching {
-                        @Suppress("DEPRECATION")
-                        nsdManager.resolveService(info, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(si: NsdServiceInfo?, err: Int) {}
-                            override fun onServiceResolved(resolved: NsdServiceInfo?) {
-                                @Suppress("DEPRECATION")
-                                val hostAddr = resolved?.host?.hostAddress ?: return
-                                register(hostAddr, resolved.serviceName)
-                            }
-                        })
+                    synchronized(resolveLock) {
+                        if (nsdStopped) return
+                        val dedupKey = "${info.serviceName.orEmpty()}|${info.serviceType.orEmpty()}"
+                        if (queuedServiceNames.add(dedupKey)) {
+                            pendingResolves.addLast(info)
+                            resolveNextLocked()
+                        }
                     }
                 }
             }
@@ -103,6 +141,10 @@ object SmbNetworkScanner {
             delay(1500)
         }
 
+        synchronized(resolveLock) {
+            nsdStopped = true
+            pendingResolves.clear()
+        }
         if (nsdManager != null && nsdListener != null) {
             runCatching { nsdManager.stopServiceDiscovery(nsdListener) }
         }

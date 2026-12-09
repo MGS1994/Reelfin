@@ -1,9 +1,6 @@
 package com.reelfin.android.ui
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
@@ -11,67 +8,14 @@ import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Brightness6
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Forward30
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -86,28 +30,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -125,10 +59,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.FileDataSource
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -139,8 +70,6 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.reelfin.android.MainActivity
 import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.data.MediaOrigin
@@ -149,11 +78,11 @@ import com.reelfin.android.data.OfflineDownloadManager
 import com.reelfin.android.data.PlaybackPreferences
 import com.reelfin.android.data.PlaybackProgressPayload
 import com.reelfin.android.data.ServerSession
-import com.reelfin.android.data.SmbShareConfig
 import com.reelfin.android.data.UnifiedMediaItem
 import com.reelfin.android.player.AudioBoostController
 import com.reelfin.android.player.LanguageCatalog
 import com.reelfin.android.player.OffsetTextRenderer
+import com.reelfin.android.player.PlaybackPersistenceCoordinator
 import com.reelfin.android.player.SegmentResolver
 import com.reelfin.android.player.SkipSegmentType
 import com.reelfin.android.player.SubtitleStyleHelper
@@ -162,222 +91,17 @@ import com.reelfin.android.smb.CachedSmbSubtitle
 import com.reelfin.android.smb.OpenMetadataClient
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbClientManager
-import com.reelfin.android.smb.SmbDataSource
 import com.reelfin.android.smb.SmbMediaRecord
 import com.reelfin.android.tv.LocalIsTv
-import com.reelfin.android.tv.TvWatchNextManager
-import com.reelfin.android.ui.theme.CarbonElevated
-import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
-import com.reelfin.android.ui.theme.GlassSurface
-import com.reelfin.android.ui.theme.HairlineBorder
-import com.reelfin.android.ui.theme.ObsidianBg
-import com.reelfin.android.ui.theme.TextMuted
-import com.reelfin.android.ui.theme.TextPrimary
-import com.reelfin.android.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import java.io.File
 import java.util.ArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-
-private enum class StreamProfile(val label: String, val shortLabel: String, val isHls: Boolean, val bitrate: Int) {
-    DIRECT("Direct Play · All Codecs", "DIRECT", false, 0),
-    HLS_1080("HLS Transcode · 1080p", "HLS 1080p", true, 14_000_000),
-    HLS_720("HLS Transcode · 720p", "HLS 720p", true, 6_000_000),
-    HLS_480("HLS Transcode · 480p", "HLS 480p", true, 2_500_000)
-}
-
-private enum class PlayerDrawerTab(val label: String) {
-    TRACKS("Audio & Subtitles"),
-    SETTINGS("Playback & Quality"),
-    SPEED("Playback Speed"),
-    SLEEP("Sleep Timer"),
-    INFO("Media Info")
-}
-
-private enum class SleepTimerOption(val label: String, val minutes: Int, val endOfVideo: Boolean = false) {
-    OFF("Off", 0),
-    MIN_15("15 minutes", 15),
-    MIN_30("30 minutes", 30),
-    MIN_45("45 minutes", 45),
-    MIN_60("60 minutes", 60),
-    END_OF_VIDEO("End of video", 0, endOfVideo = true)
-}
-
-private data class EmbeddedTrackOption(
-    val group: Tracks.Group,
-    val trackIndex: Int,
-    val label: String,
-    val selected: Boolean
-)
-
-private data class LiveMediaTelemetry(
-    val resolutionTag: String = "",
-    val dimensionsText: String = "",
-    val hdrTag: String = "",
-    val videoCodec: String = "Hardware / FFmpeg",
-    val frameRate: String = "",
-    val videoBitrate: String = "",
-    val audioCodec: String = "",
-    val audioChannels: String = "",
-    val activeSubtitle: String = "Off"
-)
-
-/**
- * Routes Media3 requests between custom SMB2/SMB3 DataSource (for smb:// video URIs)
- * and local FileDataSource (for cached .srt / .ass / .vtt subtitles copied from SMB folders).
- */
-@UnstableApi
-private class SmbAndLocalFileDataSource(
-    private val share: SmbShareConfig,
-    private val relativePath: String
-) : DataSource {
-    private var activeDelegate: DataSource? = null
-
-    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
-
-    override fun open(dataSpec: DataSpec): Long {
-        val delegate: DataSource = if (dataSpec.uri.scheme == "file") {
-            FileDataSource()
-        } else {
-            SmbDataSource(share, relativePath)
-        }
-        activeDelegate = delegate
-        return delegate.open(dataSpec)
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        return activeDelegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
-    }
-
-    override fun getUri(): Uri? = activeDelegate?.uri
-
-    override fun close() {
-        runCatching { activeDelegate?.close() }
-        activeDelegate = null
-    }
-}
-
-private data class PlayerErrorDiagnostic(
-    val httpStatus: Int?,
-    val summary: String,
-    val detail: String
-)
-
-@OptIn(UnstableApi::class)
-private fun extractErrorDiagnostic(error: PlaybackException): PlayerErrorDiagnostic {
-    var httpStatus: Int? = null
-    var deepestCause: Throwable = error
-    var cur: Throwable? = error
-    var depth = 0
-    while (cur != null && depth < 10) {
-        if (cur is HttpDataSource.InvalidResponseCodeException && httpStatus == null) {
-            httpStatus = cur.responseCode
-        }
-        deepestCause = cur
-        cur = cur.cause
-        depth++
-    }
-    val causeName = deepestCause.javaClass.simpleName.ifBlank { "Error" }
-    val causeMsg = deepestCause.message
-        ?.replace(Regex("api_key=[^&\\s]+", RegexOption.IGNORE_CASE), "api_key=***")
-        ?.trim()
-        ?.take(150)
-        .orEmpty()
-    val summary = when {
-        httpStatus != null -> "HTTP $httpStatus · ${error.errorCodeName}"
-        causeName != "ExoPlaybackException" && causeName != "PlaybackException" -> "${error.errorCodeName} ($causeName)"
-        else -> error.errorCodeName
-    }
-    val detail = buildString {
-        if (httpStatus != null) append("HTTP $httpStatus · ")
-        append(causeName)
-        if (causeMsg.isNotBlank() && !causeMsg.equals(causeName, ignoreCase = true)) {
-            append(": ")
-            append(causeMsg)
-        }
-    }.take(180)
-    return PlayerErrorDiagnostic(httpStatus = httpStatus, summary = summary, detail = detail)
-}
-
-private fun launchExternalVideoPlayer(
-    context: Context,
-    streamUrl: String,
-    title: String,
-    positionMs: Long
-): Boolean {
-    return runCatching {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(streamUrl), "video/*")
-            putExtra("title", title)
-            putExtra("position", positionMs.coerceAtLeast(0L).toInt())
-            putExtra("from_start", false)
-            putExtra("return_result", false)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val chooser = Intent.createChooser(intent, "Open video in external player").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(chooser)
-        true
-    }.getOrDefault(false)
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
-}
-
-private fun formatDurationMs(ms: Long): String {
-    if (ms <= 0L) return "0:00"
-    val totalSec = ms / 1000L
-    val hours = totalSec / 3600L
-    val mins = (totalSec % 3600L) / 60L
-    val secs = totalSec % 60L
-    return if (hours > 0) {
-        String.format("%d:%02d:%02d", hours, mins, secs)
-    } else {
-        String.format("%d:%02d", mins, secs)
-    }
-}
-
-private fun resolutionLabelFor(width: Int, height: Int): String {
-    return when {
-        width >= 3600 || height >= 2000 -> "4K"
-        width >= 1800 || height >= 1000 -> "1080p"
-        width >= 1200 || height >= 700 -> "720p"
-        height > 0 -> "${height}p"
-        else -> ""
-    }
-}
-
-private fun formatAudioCodecLabel(sampleMimeType: String?, codecs: String?): String {
-    val mime = sampleMimeType?.lowercase().orEmpty()
-    val c = codecs?.lowercase().orEmpty()
-    return when {
-        mime == MimeTypes.AUDIO_E_AC3_JOC || c.contains("ec+3") || c.contains("atmos") -> "Dolby Atmos"
-        mime == MimeTypes.AUDIO_TRUEHD -> "TrueHD"
-        mime == MimeTypes.AUDIO_E_AC3 || c.contains("ec-3") -> "Dolby Digital+"
-        mime == MimeTypes.AUDIO_AC3 || c.contains("ac-3") -> "Dolby Digital"
-        mime == MimeTypes.AUDIO_DTS_X -> "DTS:X"
-        mime == MimeTypes.AUDIO_DTS_HD -> "DTS-HD MA"
-        mime == MimeTypes.AUDIO_DTS -> "DTS"
-        mime == MimeTypes.AUDIO_FLAC -> "FLAC"
-        mime == MimeTypes.AUDIO_OPUS -> "Opus"
-        mime == MimeTypes.AUDIO_AAC -> "AAC"
-        mime.isNotBlank() -> mime.substringAfter("/").uppercase()
-        else -> "Audio"
-    }
-}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -480,7 +204,7 @@ fun PlayerScreen(
     var showHud by remember { mutableStateOf(true) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
     var drawerTab by remember { mutableStateOf<PlayerDrawerTab?>(null) }
-    var trackSubTab by remember { mutableIntStateOf(0) } // 0 = Audio, 1 = Subtitles, 2 = Style & Sync
+    var trackSubTab by remember { mutableIntStateOf(0) }
     var showElapsedTime by remember { mutableStateOf(false) }
     var toastLabel by remember { mutableStateOf<String?>(null) }
 
@@ -493,22 +217,25 @@ fun PlayerScreen(
     var sleepRemainingMin by remember { mutableIntStateOf(0) }
 
     // Playback state
+    val initialStartPosMs = remember(initialItem.id) {
+        if (!initialItem.isPlayed && initialItem.playbackPositionSeconds > 10) {
+            initialItem.playbackPositionSeconds * 1000L
+        } else {
+            0L
+        }
+    }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
-    var positionMs by remember(initialItem.id) {
-        mutableLongStateOf(
-            if (!initialItem.isPlayed && initialItem.playbackPositionSeconds > 10) {
-                initialItem.playbackPositionSeconds * 1000L
-            } else {
-                0L
-            }
-        )
-    }
+    var positionMs by remember(initialItem.id) { mutableLongStateOf(initialStartPosMs) }
     var bufferedMs by remember(initialItem.id) { mutableLongStateOf(0L) }
     var durationMs by remember(initialItem.id) { mutableLongStateOf(initialItem.runtimeSeconds * 1000L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
+
+    // Atomic live snapshots so FFmpeg toggle preserves position AND exit persistence always has exact latest values
+    val latestPositionRef = remember(initialItem.id) { AtomicLong(initialStartPosMs) }
+    val latestDurationRef = remember(initialItem.id) { AtomicLong(initialItem.runtimeSeconds * 1000L) }
 
     // Volume & Brightness state
     val maxMusicVol = remember(audioManager) {
@@ -524,7 +251,6 @@ fun PlayerScreen(
     var showBrightnessPill by remember { mutableStateOf(false) }
     var pillHideTick by remember { mutableIntStateOf(0) }
 
-    // Double-tap seek feedback
     var seekBadgeText by remember { mutableStateOf<String?>(null) }
     var seekBadgeOnLeft by remember { mutableStateOf(false) }
 
@@ -568,9 +294,7 @@ fun PlayerScreen(
                 showHud = true
                 hudInteractionTick++
             }
-            isTv && showHud -> {
-                showHud = false
-            }
+            isTv && showHud -> showHud = false
             else -> onBack()
         }
     }
@@ -589,12 +313,9 @@ fun PlayerScreen(
     // Track PiP availability on MainActivity
     DisposableEffect(mainActivity) {
         mainActivity?.isPlayerActiveForPip = true
-        onDispose {
-            mainActivity?.isPlayerActiveForPip = false
-        }
+        onDispose { mainActivity?.isPlayerActiveForPip = false }
     }
 
-    // Hide HUD automatically when entering PiP mode
     LaunchedEffect(isInPipMode) {
         if (isInPipMode) {
             showHud = false
@@ -610,11 +331,7 @@ fun PlayerScreen(
             val auth = JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken)
             val service = JellyfinClient.createService(jellyfinSession.serverUrl)
             runCatching {
-                val full = service.getItemDetail(
-                    auth,
-                    jellyfinSession.userId,
-                    initialItem.jellyfinItem.id
-                )
+                val full = service.getItemDetail(auth, jellyfinSession.userId, initialItem.jellyfinItem.id)
                 jfItem = full
                 if (resolvedLogoUrl.isBlank()) {
                     resolvedLogoUrl = JellyfinClient.logoUrl(jellyfinSession, full)
@@ -630,9 +347,9 @@ fun PlayerScreen(
                 }
                 if (full.runtimeSeconds > 0) {
                     durationMs = full.runtimeSeconds * 1000L
+                    latestDurationRef.set(durationMs)
                 }
             }
-            // Fetch Jellyfin 10.10+ intro/outro/recap media segments (gracefully ignored on older servers)
             runCatching {
                 val segResp = service.getMediaSegments(auth, initialItem.jellyfinItem.id)
                 serverSegments = segResp.items
@@ -662,7 +379,6 @@ fun PlayerScreen(
                 resolvedLogoUrl = existing.logoUrl
             }
 
-            // Lazily resolve transparent title logo for already-indexed SMB items missing logo_url
             if (resolvedLogoUrl.isBlank()) {
                 val isEp = initialItem.type == "Episode" || !initialItem.seriesName.isNullOrBlank()
                 val queryTitle = initialItem.seriesName ?: initialItem.name
@@ -725,7 +441,7 @@ fun PlayerScreen(
         }
     }
 
-    // Build All-Codec Media3 ExoPlayer with authenticated Jellyfin HTTP DataSource, OffsetTextRenderer, and FFmpeg fallback
+    // Build All-Codec Media3 ExoPlayer sharing JellyfinClient's single OkHttp connection pool
     val exoPlayer = remember(context, preferExtensionDecoders, jellyfinSession?.accessToken, jellyfinSession?.deviceId) {
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildTextRenderers(
@@ -752,7 +468,7 @@ fun PlayerScreen(
             .setEnableDecoderFallback(true)
             .setAllowedVideoJoiningTimeMs(5_000L)
 
-        val streamingOkHttp = OkHttpClient.Builder()
+        val streamingOkHttp = JellyfinClient.newHttpClientBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -833,12 +549,10 @@ fun PlayerScreen(
         exoPlayer.trackSelectionParameters = builder.build()
     }
 
-    // Apply real-time dialogue loudness boost when audio session is ready
     LaunchedEffect(exoPlayer, playbackPreferences.audioBoostDb, isPlaying) {
         audioBoostController.applyBoost(exoPlayer.audioSessionId, playbackPreferences.audioBoostDb)
     }
 
-    // Lifecycle safety: pause cleanly when app goes to background (unless in Picture-in-Picture)
     DisposableEffect(lifecycleOwner, exoPlayer, isInPipMode) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && !isInPipMode) {
@@ -846,18 +560,21 @@ fun PlayerScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Load Offline Local File, SMB2/SMB3 stream, OR Jellyfin Direct / Server-Negotiated HLS stream
     val effectiveProfile = if (!isOffline && !isSmb && directPlayOnly) StreamProfile.DIRECT else streamProfile
     val latestDirectPlayOnly by rememberUpdatedState(directPlayOnly)
     val latestEffectiveProfile by rememberUpdatedState(effectiveProfile)
     val latestJfItem by rememberUpdatedState(jfItem ?: initialItem.jellyfinItem)
     val latestSelectedExternalSubIndex by rememberUpdatedState(selectedExternalSubIndex)
+    val latestPlaySessionId by rememberUpdatedState(activePlaySessionId)
+    val latestMediaSourceId by rememberUpdatedState(activeMediaSourceId)
+    val latestJellyfinSession by rememberUpdatedState(jellyfinSession)
+    val latestExoPlayer by rememberUpdatedState(exoPlayer)
     val hlsAudioKey = if (!isOffline && !isSmb && effectiveProfile.isHls) selectedServerAudioIndex else null
+
+    // Load Offline Local File, SMB2/SMB3 stream, OR Jellyfin Direct / Server-Negotiated HLS stream
     LaunchedEffect(
         initialItem.id,
         effectiveProfile,
@@ -872,7 +589,11 @@ fun PlayerScreen(
         isBuffering = true
         isPlaybackEnded = false
 
-        val resumeTarget = if (exoPlayer.currentPosition > 2000L) exoPlayer.currentPosition else positionMs
+        val resumeTarget = maxOf(
+            exoPlayer.currentPosition.coerceAtLeast(0L),
+            latestPositionRef.get().coerceAtLeast(0L),
+            positionMs.coerceAtLeast(0L)
+        )
 
         if (isOffline) {
             val localPath = initialItem.localFilePath
@@ -902,9 +623,7 @@ fun PlayerScreen(
             }
             exoPlayer.setMediaItem(mediaBuilder.build())
             exoPlayer.prepare()
-            if (resumeTarget > 2000L) {
-                exoPlayer.seekTo(resumeTarget)
-            }
+            if (resumeTarget > 2000L) exoPlayer.seekTo(resumeTarget)
             exoPlayer.setPlaybackSpeed(playbackSpeed)
         } else if (isSmb) {
             val share = initialItem.smbShare
@@ -933,16 +652,12 @@ fun PlayerScreen(
                 .setSubtitleConfigurations(subConfigs)
                 .build()
 
-            val routingFactory = DataSource.Factory {
-                SmbAndLocalFileDataSource(share, relPath)
-            }
+            val routingFactory = DataSource.Factory { SmbAndLocalFileDataSource(share, relPath) }
             val mediaSource = DefaultMediaSourceFactory(routingFactory).createMediaSource(mediaItem)
 
             exoPlayer.setMediaSource(mediaSource)
             exoPlayer.prepare()
-            if (resumeTarget > 2000L) {
-                exoPlayer.seekTo(resumeTarget)
-            }
+            if (resumeTarget > 2000L) exoPlayer.seekTo(resumeTarget)
             exoPlayer.setPlaybackSpeed(playbackSpeed)
         } else {
             val sess = jellyfinSession
@@ -1005,9 +720,7 @@ fun PlayerScreen(
 
             exoPlayer.setMediaItem(mediaBuilder.build())
             exoPlayer.prepare()
-            if (resumeTarget > 2000L) {
-                exoPlayer.seekTo(resumeTarget)
-            }
+            if (resumeTarget > 2000L) exoPlayer.seekTo(resumeTarget)
             exoPlayer.setPlaybackSpeed(playbackSpeed)
 
             runCatching {
@@ -1027,11 +740,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(playbackSpeed) {
-        exoPlayer.setPlaybackSpeed(playbackSpeed)
-    }
+    LaunchedEffect(playbackSpeed) { exoPlayer.setPlaybackSpeed(playbackSpeed) }
 
-    // Auto-hide HUD after 3.8s of inactivity while playing
     LaunchedEffect(showHud, isPlaying, drawerTab, hudInteractionTick, isScrubbing) {
         if (showHud && isPlaying && drawerTab == null && !isScrubbing) {
             delay(3800)
@@ -1039,7 +749,6 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide transient seek badge, toast, and gesture pills
     LaunchedEffect(seekBadgeText) {
         if (seekBadgeText != null) {
             delay(850)
@@ -1062,7 +771,6 @@ fun PlayerScreen(
         }
     }
 
-    // Sleep timer countdown ticker
     LaunchedEffect(sleepOption, sleepEndMs) {
         if (sleepOption == SleepTimerOption.OFF || sleepOption.endOfVideo) {
             sleepRemainingMin = 0
@@ -1088,26 +796,29 @@ fun PlayerScreen(
         var ticks = 0
         while (true) {
             delay(400)
+            val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
             if (!isScrubbing) {
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                positionMs = livePos
             }
+            if (livePos > 0L) latestPositionRef.set(livePos)
             bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
+            if (exoPlayer.duration > 0L) {
+                durationMs = exoPlayer.duration
+                latestDurationRef.set(exoPlayer.duration)
+            }
             isPlaying = exoPlayer.isPlaying
             mainActivity?.isPlayerActiveForPip = exoPlayer.isPlaying
-            // Keep volume pill synced with physical hardware volume buttons
             volumeFraction = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxMusicVol.toFloat()
 
             ticks++
-            if (ticks >= 25 && exoPlayer.currentPosition > 0L) {
+            if (ticks >= 25 && livePos > 0L) {
                 ticks = 0
-                val curPos = exoPlayer.currentPosition
                 val curDur = exoPlayer.duration.coerceAtLeast(durationMs)
                 if (isOffline) {
-                    OfflineDownloadManager.updateOfflinePosition(context, initialItem.id, curPos, curDur)
+                    OfflineDownloadManager.updateOfflinePosition(context, initialItem.id, livePos, curDur)
                 } else if (isSmb) {
                     launch(Dispatchers.IO) {
-                        smbDb.updatePlaybackProgress(initialItem.id, curPos, curDur)
+                        smbDb.updatePlaybackProgress(initialItem.id, livePos, curDur)
                     }
                 } else if (jellyfinSession != null && jfItem != null) {
                     val currentJf = jfItem!!
@@ -1118,7 +829,7 @@ fun PlayerScreen(
                             PlaybackProgressPayload(
                                 itemId = currentJf.id,
                                 mediaSourceId = activeMediaSourceId ?: currentJf.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: currentJf.id,
-                                positionTicks = curPos * 10_000L,
+                                positionTicks = livePos * 10_000L,
                                 isPaused = !exoPlayer.isPlaying,
                                 playMethod = if (effectiveProfile.isHls) "Transcode" else "DirectStream",
                                 playSessionId = activePlaySessionId
@@ -1130,7 +841,8 @@ fun PlayerScreen(
         }
     }
 
-    // Track inspection + video size + automatic codec fallback + End-of-Video sleep timer listener
+    // Effect A (keyed on exoPlayer): listener attachment + ExoPlayer instance teardown ONLY.
+    // Deliberately does NOT call reportPlaybackStopped so toggling FFmpeg Mode mid-playback never kills the Jellyfin session.
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1139,7 +851,10 @@ fun PlayerScreen(
                     playerError = null
                     autoRetryCount = 0
                     isPlaybackEnded = false
-                    if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
+                    if (exoPlayer.duration > 0L) {
+                        durationMs = exoPlayer.duration
+                        latestDurationRef.set(exoPlayer.duration)
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
                     isPlaybackEnded = true
                     if (sleepOption.endOfVideo) {
@@ -1147,9 +862,7 @@ fun PlayerScreen(
                         sleepOption = SleepTimerOption.OFF
                     }
                     if (isTv) {
-                        scope.launch(Dispatchers.IO) {
-                            TvWatchNextManager.removeFromWatchNext(context, initialItem.id)
-                        }
+                        PlaybackPersistenceCoordinator.removeWatchNextAsync(context, initialItem.id)
                     }
                 }
             }
@@ -1205,9 +918,7 @@ fun PlayerScreen(
                                         fmt.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
                                         else -> ""
                                     }
-                                    if (detectedHdr.isNotBlank()) {
-                                        vHdr = detectedHdr
-                                    }
+                                    if (detectedHdr.isNotBlank()) vHdr = detectedHdr
                                     if (fmt.width > 0 && fmt.height > 0) {
                                         vDims = "${fmt.width} × ${fmt.height}"
                                         vRes = resolutionLabelFor(fmt.width, fmt.height)
@@ -1310,7 +1021,6 @@ fun PlayerScreen(
                     activeSubtitle = activeSubLabel
                 )
 
-                // Persist real Media3-detected resolution, HDR/Dolby Vision, and Dolby/DTS audio badges for SMB library cards
                 if (isSmb && (finalRes.isNotBlank() || finalHdr.isNotBlank() || finalAudioBadge.isNotBlank())) {
                     scope.launch(Dispatchers.IO) {
                         smbDb.updateTechSpecs(
@@ -1324,7 +1034,6 @@ fun PlayerScreen(
 
                 if (hasAnyAudioGroup && !hasAnySupportedAudio) {
                     if (!preferExtensionDecoders) {
-                        // Prefer on-device FFmpeg audio decoding first before ever asking Jellyfin to transcode
                         preferExtensionDecoders = true
                         toastLabel = "Switched to FFmpeg audio decoder"
                     } else if (!isOffline && !isSmb && !latestDirectPlayOnly && streamProfile == StreamProfile.DIRECT) {
@@ -1348,7 +1057,6 @@ fun PlayerScreen(
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
                 )
 
-                // If an external Jellyfin VTT subtitle failed, detach it and retry the video stream cleanly
                 if (!isOffline && !isSmb && latestSelectedExternalSubIndex != null) {
                     selectedExternalSubIndex = null
                     toastLabel = "Subtitle stream failed — retrying video"
@@ -1356,7 +1064,6 @@ fun PlayerScreen(
                 }
 
                 if (isDecoderIssue && !preferExtensionDecoders) {
-                    // Automatically switch to FFmpeg software fallback for maximum codec compatibility
                     preferExtensionDecoders = true
                     toastLabel = "Switched to FFmpeg compatibility mode"
                     return
@@ -1416,47 +1123,44 @@ fun PlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val finalDur = exoPlayer.duration.coerceAtLeast(durationMs)
-            val stopSessionId = activePlaySessionId
-            val stopSourceId = activeMediaSourceId
-            val wasTranscoding = latestEffectiveProfile.isHls
+            // Snapshot exact position/duration right before releasing this player instance
+            val posSnapshot = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (posSnapshot > 0L) latestPositionRef.set(posSnapshot)
+            val durSnapshot = exoPlayer.duration.coerceAtLeast(0L)
+            if (durSnapshot > 0L) latestDurationRef.set(durSnapshot)
+
             audioBoostController.release()
-            if (isTv) {
-                TvFrameRateMatcher.restoreDefaultMode(activity)
-            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
-            scope.launch(Dispatchers.IO) {
-                if (isTv && finalDur > 0L && finalPos.toDouble() / finalDur.toDouble() >= 0.92) {
-                    TvWatchNextManager.removeFromWatchNext(context, initialItem.id)
-                }
-                if (isOffline) {
-                    if (finalPos > 2000L) {
-                        OfflineDownloadManager.updateOfflinePosition(context, initialItem.id, finalPos, finalDur)
-                    }
-                } else if (isSmb) {
-                    if (finalPos > 2000L) {
-                        smbDb.updatePlaybackProgress(initialItem.id, finalPos, finalDur)
-                    }
-                } else if (jellyfinSession != null && jfItem != null) {
-                    val currentJf = jfItem!!
-                    runCatching {
-                        val service = JellyfinClient.createService(jellyfinSession.serverUrl)
-                        service.reportPlaybackStopped(
-                            JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
-                            PlaybackProgressPayload(
-                                itemId = currentJf.id,
-                                mediaSourceId = stopSourceId ?: currentJf.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: currentJf.id,
-                                positionTicks = finalPos * 10_000L,
-                                isPaused = true,
-                                playMethod = if (wasTranscoding) "Transcode" else "DirectStream",
-                                playSessionId = stopSessionId
-                            )
-                        )
-                    }
-                }
-            }
+        }
+    }
+
+    // Effect B (keyed on initialItem.id): genuine player exit / episode transition ONLY.
+    // Dispatches final resume position & Jellyfin reportPlaybackStopped onto an application-lifetime scope
+    // that is never cancelled when PlayerScreen leaves composition.
+    DisposableEffect(initialItem.id) {
+        onDispose {
+            val livePos = runCatching { latestExoPlayer.currentPosition }.getOrDefault(0L)
+            val liveDur = runCatching { latestExoPlayer.duration }.getOrDefault(0L)
+            val finalPos = maxOf(livePos, latestPositionRef.get(), positionMs).coerceAtLeast(0L)
+            val finalDur = maxOf(liveDur, latestDurationRef.get(), durationMs).coerceAtLeast(0L)
+            val currentJf = latestJfItem
+            PlaybackPersistenceCoordinator.persistExit(
+                context = context,
+                itemId = initialItem.id,
+                isOffline = isOffline,
+                isSmb = isSmb,
+                isTv = isTv,
+                positionMs = finalPos,
+                durationMs = finalDur,
+                jellyfinSession = latestJellyfinSession,
+                jellyfinItemId = currentJf?.id,
+                mediaSourceId = latestMediaSourceId
+                    ?: currentJf?.primaryMediaSource?.id?.takeIf { it.isNotBlank() }
+                    ?: currentJf?.id,
+                playSessionId = latestPlaySessionId,
+                wasTranscoding = latestEffectiveProfile.isHls
+            )
         }
     }
 
@@ -1476,6 +1180,7 @@ fun PlayerScreen(
             autoSkippedIntro = true
             exoPlayer.seekTo(seg.endMs)
             positionMs = seg.endMs
+            latestPositionRef.set(seg.endMs)
             toastLabel = "Skipped Intro"
         }
     }
@@ -1522,6 +1227,7 @@ fun PlayerScreen(
             .coerceIn(0L, durationMs.coerceAtLeast(1L))
         exoPlayer.seekTo(target)
         positionMs = target
+        latestPositionRef.set(target)
         seekBadgeOnLeft = deltaMs < 0L
         seekBadgeText = if (deltaMs < 0L) "-${skipBackSeconds}s" else "+${skipForwardSeconds}s"
         hudInteractionTick++
@@ -1567,18 +1273,14 @@ fun PlayerScreen(
                         if (next != null && onPlayNext != null) {
                             onPlayNext(next)
                             true
-                        } else {
-                            false
-                        }
+                        } else false
                     }
                     Key.Menu, Key.Info -> {
                         if (drawerTab == null) {
                             showHud = true
                             hudInteractionTick++
                             true
-                        } else {
-                            false
-                        }
+                        } else false
                     }
                     Key.DirectionCenter, Key.Enter -> {
                         if (!showHud && drawerTab == null && playerError == null) {
@@ -1586,9 +1288,7 @@ fun PlayerScreen(
                             showHud = true
                             hudInteractionTick++
                             true
-                        } else {
-                            false
-                        }
+                        } else false
                     }
                     Key.DirectionLeft -> {
                         if (!showHud && drawerTab == null && playerError == null) {
@@ -1630,7 +1330,7 @@ fun PlayerScreen(
                 }
             }
     ) {
-        // Video Surface with live Subtitle Styling applied via SubtitleStyleHelper
+        // Video Surface with live Subtitle Styling
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -1650,7 +1350,7 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Fullscreen Touch Gesture Layer (phones & tablets only; TV uses hardware remote D-pad)
+        // Fullscreen Touch Gesture Layer (phones & tablets only)
         if (!isInPipMode && !isTv) {
             Box(
                 modifier = Modifier
@@ -1692,7 +1392,6 @@ fun PlayerScreen(
             )
         }
 
-        // Buffering Indicator
         if (isBuffering && playerError == null && !isInPipMode) {
             CircularProgressIndicator(
                 color = CinemaAmber,
@@ -1703,1642 +1402,312 @@ fun PlayerScreen(
             )
         }
 
-        // Double-Tap Seek Feedback Badge (-10s / +30s)
-        AnimatedVisibility(
-            visible = seekBadgeText != null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(if (seekBadgeOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
-                .padding(horizontal = 64.dp)
-        ) {
-            Surface(
-                color = GlassSurface,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, HairlineBorder)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (seekBadgeOnLeft) Icons.Default.Replay10 else Icons.Default.Forward30,
-                        contentDescription = null,
-                        tint = CinemaAmber,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = seekBadgeText ?: "",
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+        PlayerFloatingFeedback(
+            isTv = isTv,
+            isInPipMode = isInPipMode,
+            isLocked = isLocked,
+            showHud = showHud,
+            hasDrawerOpen = drawerTab != null,
+            hasPlayerError = playerError != null,
+            seekBadgeText = seekBadgeText,
+            seekBadgeOnLeft = seekBadgeOnLeft,
+            toastLabel = toastLabel,
+            showBrightnessPill = showBrightnessPill,
+            brightnessLevel = brightnessLevel,
+            onApplyBrightness = ::applyBrightnessFraction,
+            showVolumePill = showVolumePill,
+            volumeFraction = volumeFraction,
+            onApplyVolume = ::applyVolumeFraction
+        )
+
+        PlayerSkipSegmentPill(
+            segment = activeSkipSegment,
+            visible = !showUpNext && !isLocked && drawerTab == null && !isInPipMode && playerError == null,
+            showHud = showHud,
+            onSkip = { seg ->
+                exoPlayer.seekTo(seg.endMs)
+                positionMs = seg.endMs
+                latestPositionRef.set(seg.endMs)
+                toastLabel = seg.type.buttonLabel
+                hudInteractionTick++
             }
-        }
+        )
 
-        // Brief Floating Toast (Fit / Zoom / Fill / Sleep Timer)
-        AnimatedVisibility(
-            visible = toastLabel != null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 24.dp)
-        ) {
-            Surface(
-                color = GlassSurface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, HairlineBorder)
-            ) {
-                Text(
-                    text = toastLabel ?: "",
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                )
-            }
-        }
-
-        // Left-Edge Vertical Brightness Pill (shown on mobile left swipe)
-        AnimatedVisibility(
-            visible = !isTv && showBrightnessPill && !isInPipMode && !isLocked,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 18.dp)
-        ) {
-            SideVerticalSliderPill(
-                icon = Icons.Default.Brightness6,
-                fraction = brightnessLevel,
-                onDragFraction = { applyBrightnessFraction(it) }
-            )
-        }
-
-        // Right-Edge Vertical Volume Pill (mobile touch devices only; TV uses physical TV remote volume)
-        AnimatedVisibility(
-            visible = !isTv && (showVolumePill || (showHud && !isLocked && drawerTab == null)) && !isInPipMode && playerError == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 18.dp)
-        ) {
-            SideVerticalSliderPill(
-                icon = if (volumeFraction <= 0.01f) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                fraction = volumeFraction,
-                onDragFraction = { applyVolumeFraction(it) }
-            )
-        }
-
-        // Skip Intro / Skip Recap / Skip Credits Pill
-        AnimatedVisibility(
-            visible = activeSkipSegment != null && !showUpNext && !isLocked && drawerTab == null && !isInPipMode && playerError == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = if (showHud) 122.dp else 44.dp)
-        ) {
-            val seg = activeSkipSegment
-            if (seg != null) {
-                Surface(
-                    color = GlassSurface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.2.dp, CinemaAmber.copy(alpha = 0.72f)),
-                    modifier = Modifier.bouncyClickable(
-                        scaleDown = 0.94f,
-                        focusShape = RoundedCornerShape(14.dp),
-                        focusScale = 1.06f
-                    ) {
-                        exoPlayer.seekTo(seg.endMs)
-                        positionMs = seg.endMs
-                        toastLabel = seg.type.buttonLabel
-                        hudInteractionTick++
-                    }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = seg.type.buttonLabel,
-                            tint = CinemaAmber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = seg.type.buttonLabel,
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Auto-Play Next Episode Countdown Frosted Card
-        AnimatedVisibility(
+        PlayerUpNextCard(
+            nextEpisode = nextEpisode,
             visible = showUpNext && !isLocked && drawerTab == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = if (showHud) 118.dp else 36.dp)
-        ) {
-            val next = nextEpisode
-            if (next != null) {
-                Surface(
-                    color = GlassSurface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, HairlineBorder),
-                    modifier = Modifier.widthIn(min = 280.dp, max = 360.dp)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val thumbUrl = next.backdropUrl.ifBlank { next.posterUrl }
-                            if (thumbUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
-                                    contentDescription = next.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .width(86.dp)
-                                        .height(50.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                )
-                                Spacer(Modifier.width(12.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                val epBadge = if (next.seasonNumber != null && next.episodeNumber != null) {
-                                    "UP NEXT · S${next.seasonNumber} E${next.episodeNumber}"
-                                } else {
-                                    "UP NEXT"
-                                }
-                                Text(
-                                    text = epBadge,
-                                    color = CinemaAmber,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.7.sp
-                                )
-                                Text(
-                                    text = next.name,
-                                    color = TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (playbackPreferences.autoPlayNextEpisode) {
-                                    Text(
-                                        text = "Playing in ${upNextCountdownSec}s",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
+            showHud = showHud,
+            autoPlayEnabled = playbackPreferences.autoPlayNextEpisode,
+            countdownSec = upNextCountdownSec,
+            onPlayNow = { next -> onPlayNext?.invoke(next) },
+            onCancel = { upNextDismissed = true }
+        )
 
-                        if (playbackPreferences.autoPlayNextEpisode) {
-                            Spacer(Modifier.height(10.dp))
-                            LinearProgressIndicator(
-                                progress = { ((10 - upNextCountdownSec) / 10f).coerceIn(0f, 1f) },
-                                color = CinemaAmber,
-                                trackColor = Color.White.copy(alpha = 0.16f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = { onPlayNext?.invoke(next) },
-                                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Play Now", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                            Surface(
-                                color = CarbonElevated,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, HairlineBorder),
-                                modifier = Modifier.bouncyClickable(
-                                    scaleDown = 0.94f,
-                                    focusShape = RoundedCornerShape(10.dp),
-                                    focusScale = 1.04f
-                                ) {
-                                    upNextDismissed = true
-                                }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Cancel", tint = TextSecondary, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Cancel", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Cinema Overlay HUD (Reference Minimalist Layout + Cinema Amber Accent)
-        AnimatedVisibility(
+        PlayerCinemaHud(
             visible = showHud && playerError == null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (isLocked) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Surface(
-                        color = GlassSurface,
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(20.dp)
-                            .bouncyClickable {
-                                isLocked = false
-                                hudInteractionTick++
-                            }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Icon(Icons.Default.LockOpen, contentDescription = "Unlock", tint = CinemaAmber, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Unlock Screen", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // TOP BAR: Back Chevron + Transparent Title Logo + Minimal Utility Icons
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
-                                )
-                            )
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            MinimalHudIconButton(
-                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "Back",
-                                iconSize = 30.dp,
-                                onClick = onBack
-                            )
-                            Spacer(Modifier.width(10.dp))
-
-                            if (resolvedLogoUrl.isNotBlank() && !logoLoadFailed) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(resolvedLogoUrl)
-                                            .crossfade(true)
-                                            .build(),
-                                        contentDescription = initialItem.seriesName ?: initialItem.name,
-                                        contentScale = ContentScale.Fit,
-                                        onError = { logoLoadFailed = true },
-                                        modifier = Modifier
-                                            .heightIn(max = 48.dp)
-                                            .widthIn(max = 175.dp)
-                                    )
-                                    if (initialItem.seasonNumber != null && initialItem.episodeNumber != null) {
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = "S${initialItem.seasonNumber} E${initialItem.episodeNumber}",
-                                            color = TextSecondary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            } else {
-                                Column {
-                                    Text(
-                                        text = if (!initialItem.seriesName.isNullOrBlank()) {
-                                            initialItem.seriesName
-                                        } else {
-                                            initialItem.name
-                                        },
-                                        color = Color.White,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (!initialItem.seriesName.isNullOrBlank() || (initialItem.seasonNumber != null && initialItem.episodeNumber != null)) {
-                                        val subTitle = listOfNotNull(
-                                            if (initialItem.seasonNumber != null && initialItem.episodeNumber != null) {
-                                                "S${initialItem.seasonNumber} E${initialItem.episodeNumber}"
-                                            } else null,
-                                            if (!initialItem.seriesName.isNullOrBlank()) initialItem.name else null
-                                        ).joinToString(" · ")
-                                        if (subTitle.isNotBlank()) {
-                                            Text(
-                                                text = subTitle,
-                                                color = TextSecondary,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (!isTv) {
-                                MinimalHudIconButton(
-                                    icon = Icons.Default.Lock,
-                                    contentDescription = "Lock screen",
-                                    onClick = {
-                                        isLocked = true
-                                        hudInteractionTick++
-                                    }
-                                )
-                                MinimalHudIconButton(
-                                    icon = Icons.Default.ScreenRotation,
-                                    contentDescription = "Rotate orientation",
-                                    onClick = {
-                                        isLandscape = !isLandscape
-                                        hudInteractionTick++
-                                    }
-                                )
-                                MinimalHudIconButton(
-                                    icon = Icons.Default.PictureInPictureAlt,
-                                    contentDescription = "Picture-in-Picture",
-                                    onClick = {
-                                        mainActivity?.enterPlayerPipMode(videoWidth, videoHeight)
-                                    }
-                                )
-                            }
-                            MinimalHudIconButton(
-                                icon = Icons.Default.Fullscreen,
-                                contentDescription = "Aspect ratio $currentResizeLabel",
-                                onClick = {
-                                    resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
-                                    toastLabel = "Aspect: ${resizeModes[resizeModeIndex].second}"
-                                    hudInteractionTick++
-                                }
-                            )
-                        }
-                    }
-
-                    // CENTER MINIMAL TRANSPORT CONTROLS: -10s  |  Pause/Play  |  +30s
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(42.dp)
-                    ) {
-                        MinimalHudIconButton(
-                            icon = Icons.Default.Replay10,
-                            contentDescription = "Rewind $skipBackSeconds seconds",
-                            iconSize = 36.dp,
-                            hitSize = 56.dp,
-                            onClick = {
-                                seekByDelta(-skipBackSeconds * 1000L)
-                            }
-                        )
-
-                        MinimalHudIconButton(
-                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            iconSize = 54.dp,
-                            hitSize = 72.dp,
-                            modifier = Modifier.focusRequester(playPauseFocusRequester),
-                            onClick = {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                hudInteractionTick++
-                            }
-                        )
-
-                        MinimalHudIconButton(
-                            icon = Icons.Default.Forward30,
-                            contentDescription = "Forward $skipForwardSeconds seconds",
-                            iconSize = 36.dp,
-                            hitSize = 56.dp,
-                            onClick = {
-                                seekByDelta(skipForwardSeconds * 1000L)
-                            }
-                        )
-                    }
-
-                    // BOTTOM SCRUBBER & ACTION ICON BAR
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
-                                )
-                            )
-                            .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 14.dp)
-                    ) {
-                        // Row 1: Custom Cinema Scrubber + Time Readout on Right
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CinemaSeekBar(
-                                positionMs = displayedPos,
-                                bufferedMs = bufferedMs,
-                                durationMs = durationMs,
-                                onScrub = { nextMs ->
-                                    isScrubbing = true
-                                    scrubPositionMs = nextMs
-                                    hudInteractionTick++
-                                },
-                                onScrubEnd = { finalMs ->
-                                    exoPlayer.seekTo(finalMs)
-                                    positionMs = finalMs
-                                    isScrubbing = false
-                                    hudInteractionTick++
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Text(
-                                text = if (showElapsedTime) {
-                                    "${formatDurationMs(displayedPos)} / ${formatDurationMs(durationMs)}"
-                                } else {
-                                    formatDurationMs(remainingMs)
-                                },
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        showElapsedTime = !showElapsedTime
-                                        hudInteractionTick++
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-
-                        // Row 2: Left (Settings, Speed, Sleep) | Right (4K | DIRECT >, Audio/Subs, Media Info)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                MinimalHudIconButton(
-                                    icon = Icons.Default.Settings,
-                                    contentDescription = "Playback settings and quality",
-                                    tint = if (streamProfile != StreamProfile.DIRECT) CinemaAmber else Color.White,
-                                    onClick = { drawerTab = PlayerDrawerTab.SETTINGS }
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .bouncyClickable(scaleDown = 0.9f) {
-                                            drawerTab = PlayerDrawerTab.SPEED
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Speed,
-                                        contentDescription = "Playback speed",
-                                        tint = if (playbackSpeed != 1f) CinemaAmber else Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    if (playbackSpeed != 1f) {
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = "${playbackSpeed}x",
-                                            color = CinemaAmber,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .bouncyClickable(scaleDown = 0.9f) {
-                                            drawerTab = PlayerDrawerTab.SLEEP
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Bedtime,
-                                        contentDescription = "Sleep timer",
-                                        tint = if (sleepOption != SleepTimerOption.OFF) CinemaAmber else Color.White,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                    if (sleepOption != SleepTimerOption.OFF) {
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = if (sleepOption.endOfVideo) "EoV" else "${sleepRemainingMin}m",
-                                            color = CinemaAmber,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Live Quality | Direct badge (matching reference screenshot)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .bouncyClickable(scaleDown = 0.94f) {
-                                            drawerTab = if (isSmb) PlayerDrawerTab.INFO else PlayerDrawerTab.SETTINGS
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = qualityBadgeText,
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.6.sp
-                                    )
-                                    Spacer(Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Stream info",
-                                        tint = CinemaAmber,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-
-                                // Unified Audio & Subtitles Switcher
-                                MinimalHudIconButton(
-                                    icon = Icons.Default.Subtitles,
-                                    contentDescription = "Audio and subtitles",
-                                    tint = if (hasActiveSub) CinemaAmber else Color.White,
-                                    onClick = { drawerTab = PlayerDrawerTab.TRACKS }
-                                )
-
-                                // Media Info Panel
-                                MinimalHudIconButton(
-                                    icon = Icons.Default.Info,
-                                    contentDescription = "Media info",
-                                    onClick = { drawerTab = PlayerDrawerTab.INFO }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Error overlay with Direct Play, FFmpeg Mode, and External Player recovery options
-        if (playerError != null && !isInPipMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.85f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = CarbonSurface,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, HairlineBorder),
-                    modifier = Modifier
-                        .padding(24.dp)
-                        .widthIn(max = 520.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("Playback Interrupted", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text(playerError!!, color = TextSecondary, fontSize = 13.sp)
-                        if (!playerErrorDetail.isNullOrBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ObsidianBg.copy(alpha = 0.78f))
-                                    .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = playerErrorDetail!!,
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = {
-                                    autoRetryCount = 0
-                                    directEndpointStage = 0
-                                    playerError = null
-                                    playerErrorDetail = null
-                                    retryCounter++
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Retry", fontWeight = FontWeight.SemiBold)
-                            }
-                            if (!isOffline && !isSmb && effectiveProfile.isHls) {
-                                TextButton(onClick = {
-                                    autoRetryCount = 0
-                                    directEndpointStage = 0
-                                    playerError = null
-                                    playerErrorDetail = null
-                                    streamProfile = StreamProfile.DIRECT
-                                }) {
-                                    Text("Direct Play", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
-                                }
-                            } else if (!preferExtensionDecoders) {
-                                TextButton(onClick = {
-                                    autoRetryCount = 0
-                                    directEndpointStage = 0
-                                    playerError = null
-                                    playerErrorDetail = null
-                                    preferExtensionDecoders = true
-                                }) {
-                                    Text("FFmpeg Mode", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
-                                }
-                            } else if (!isOffline && !isSmb && !directPlayOnly) {
-                                TextButton(onClick = {
-                                    autoRetryCount = 0
-                                    streamProfile = StreamProfile.HLS_720
-                                    playerError = null
-                                    playerErrorDetail = null
-                                }) {
-                                    Text("HLS 720p", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            TextButton(onClick = onBack) {
-                                Text("Close", color = TextPrimary)
-                            }
-                        }
-                        if (!isOffline && !isSmb && jellyfinSession != null && (jfItem ?: initialItem.jellyfinItem) != null) {
-                            Spacer(Modifier.height(8.dp))
-                            TextButton(onClick = {
-                                val currentJf = jfItem ?: initialItem.jellyfinItem
-                                if (currentJf != null) {
-                                    val directUrl = JellyfinClient.directStreamUrl(jellyfinSession, currentJf)
-                                    val opened = launchExternalVideoPlayer(
-                                        context = context,
-                                        streamUrl = directUrl,
-                                        title = initialItem.name,
-                                        positionMs = positionMs
-                                    )
-                                    if (!opened) {
-                                        toastLabel = "No external video player found (install VLC or MX Player)"
-                                    }
-                                }
-                            }) {
-                                Text("Open in External Player (VLC / MX / Nova)", color = TextSecondary, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Frosted Slide-In Drawer: Audio & Subtitles / Playback & Quality / Speed / Sleep Timer / Media Info
-        AnimatedVisibility(
-            visible = drawerTab != null && !isInPipMode,
-            enter = fadeIn() + slideInHorizontally { it / 2 },
-            exit = fadeOut() + slideOutHorizontally { it / 2 },
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.48f))
-                    .clickable { drawerTab = null }
-            ) {
-                Surface(
-                    color = GlassSurface,
-                    border = BorderStroke(1.dp, HairlineBorder),
-                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .width(348.dp)
-                        .clickable(enabled = false) {}
-                ) {
-                    val activeTab = drawerTab ?: PlayerDrawerTab.TRACKS
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp)
-                    ) {
-                        Text(
-                            text = activeTab.label,
-                            color = TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = listOfNotNull(
-                                telemetry.resolutionTag.takeIf { it.isNotBlank() },
-                                telemetry.videoCodec.takeIf { it.isNotBlank() },
-                                telemetry.audioCodec.takeIf { it.isNotBlank() }
-                            ).joinToString(" · "),
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
-                        )
-
-                        // Segmented Audio / Subtitles / Style & Sync Switcher inside TRACKS drawer
-                        if (activeTab == PlayerDrawerTab.TRACKS) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CarbonSurface)
-                                    .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
-                                    .padding(4.dp)
-                            ) {
-                                listOf("Audio", "Subtitles", "Style & Sync").forEachIndexed { idx, label ->
-                                    val selected = trackSubTab == idx
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(if (selected) CinemaAmber else Color.Transparent)
-                                            .bouncyClickable(
-                                                scaleDown = 0.96f,
-                                                focusShape = RoundedCornerShape(9.dp),
-                                                focusScale = 1.02f
-                                            ) { trackSubTab = idx }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            color = if (selected) ObsidianBg else TextSecondary,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            when (activeTab) {
-                                PlayerDrawerTab.TRACKS -> {
-                                    if (trackSubTab == 0) {
-                                        if ((isOffline || isSmb || !effectiveProfile.isHls) && embeddedAudioTracks.isNotEmpty()) {
-                                            items(embeddedAudioTracks) { opt ->
-                                                DrawerOptionRow(
-                                                    label = opt.label,
-                                                    selected = opt.selected,
-                                                    onClick = {
-                                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                            .buildUpon()
-                                                            .setOverrideForType(
-                                                                TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex)
-                                                            )
-                                                            .build()
-                                                        drawerTab = null
-                                                    }
-                                                )
-                                            }
-                                        } else if (!isOffline && !isSmb && !directPlayOnly && !jfItem?.audioStreams.isNullOrEmpty()) {
-                                            items(jfItem?.audioStreams.orEmpty(), key = { "srv-aud-${it.index}" }) { track ->
-                                                val title = track.displayTitle
-                                                    ?: "${track.language?.uppercase() ?: "Audio"} · ${track.codec?.uppercase() ?: ""}"
-                                                DrawerOptionRow(
-                                                    label = title,
-                                                    selected = selectedServerAudioIndex == track.index,
-                                                    onClick = {
-                                                        selectedServerAudioIndex = track.index
-                                                        if (!streamProfile.isHls) streamProfile = StreamProfile.HLS_1080
-                                                        drawerTab = null
-                                                    }
-                                                )
-                                            }
-                                        } else {
-                                            item {
-                                                Text(
-                                                    text = if (directPlayOnly && !isOffline && !isSmb) {
-                                                        "Direct Play Only active — using embedded audio track."
-                                                    } else {
-                                                        "Default audio track active."
-                                                    },
-                                                    color = TextSecondary,
-                                                    fontSize = 13.sp,
-                                                    modifier = Modifier.padding(vertical = 8.dp)
-                                                )
-                                            }
-                                        }
-                                    } else if (trackSubTab == 1) {
-                                        item {
-                                            DrawerOptionRow(
-                                                label = "Off",
-                                                selected = !hasActiveSub,
-                                                onClick = {
-                                                    selectedExternalSubIndex = null
-                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                        .buildUpon()
-                                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                                        .build()
-                                                    drawerTab = null
-                                                }
-                                            )
-                                        }
-                                        if (embeddedSubtitleTracks.isNotEmpty()) {
-                                            items(embeddedSubtitleTracks) { opt ->
-                                                DrawerOptionRow(
-                                                    label = opt.label,
-                                                    selected = opt.selected && selectedExternalSubIndex == null,
-                                                    onClick = {
-                                                        selectedExternalSubIndex = null
-                                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                            .buildUpon()
-                                                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                                            .setOverrideForType(
-                                                                TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex)
-                                                            )
-                                                            .build()
-                                                        drawerTab = null
-                                                    }
-                                                )
-                                            }
-                                        }
-                                        if (!isOffline && !isSmb) {
-                                            items(jfItem?.subtitleStreams.orEmpty(), key = { "ext-sub-${it.index}" }) { track ->
-                                                DrawerOptionRow(
-                                                    label = track.displayTitle ?: track.language?.uppercase() ?: "Subtitle ${track.index}",
-                                                    selected = selectedExternalSubIndex == track.index,
-                                                    onClick = {
-                                                        selectedExternalSubIndex = track.index
-                                                        drawerTab = null
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        // Live Subtitle Sync Delay & Appearance Studio
-                                        item {
-                                            DrawerSectionHeader("Subtitle Sync Delay")
-                                        }
-                                        item {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(CarbonElevated.copy(alpha = 0.65f))
-                                                    .padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                DrawerMiniPill("-250ms") {
-                                                    subtitleOffsetMs = (subtitleOffsetMs - 250L).coerceIn(-10_000L, 10_000L)
-                                                }
-                                                Text(
-                                                    text = String.format("%+.2fs", subtitleOffsetMs / 1000.0),
-                                                    color = if (subtitleOffsetMs != 0L) CinemaAmber else TextPrimary,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                DrawerMiniPill("+250ms") {
-                                                    subtitleOffsetMs = (subtitleOffsetMs + 250L).coerceIn(-10_000L, 10_000L)
-                                                }
-                                                DrawerMiniPill("Reset", highlight = subtitleOffsetMs != 0L) {
-                                                    subtitleOffsetMs = 0L
-                                                }
-                                            }
-                                        }
-                                        item {
-                                            DrawerSectionHeader("Text Size")
-                                        }
-                                        item {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                listOf("Small" to 0.8f, "Normal" to 1.0f, "Large" to 1.25f, "XL" to 1.5f).forEach { (lbl, scale) ->
-                                                    val active = kotlin.math.abs(playbackPreferences.subtitleSizeScale - scale) < 0.05f
-                                                    DrawerChipButton(lbl, active, Modifier.weight(1f)) {
-                                                        onUpdatePreferences(playbackPreferences.copy(subtitleSizeScale = scale))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        item {
-                                            DrawerSectionHeader("Text Color")
-                                        }
-                                        item {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                listOf("White" to "white", "Amber" to "amber", "Yellow" to "yellow", "Cyan" to "cyan").forEach { (lbl, key) ->
-                                                    DrawerChipButton(lbl, playbackPreferences.subtitleColorKey == key, Modifier.weight(1f)) {
-                                                        onUpdatePreferences(playbackPreferences.copy(subtitleColorKey = key))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        item {
-                                            DrawerSectionHeader("Background")
-                                        }
-                                        item {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                listOf("None" to "none", "Frosted" to "frosted", "Solid" to "solid").forEach { (lbl, key) ->
-                                                    DrawerChipButton(lbl, playbackPreferences.subtitleBgStyle == key, Modifier.weight(1f)) {
-                                                        onUpdatePreferences(playbackPreferences.copy(subtitleBgStyle = key))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        item {
-                                            DrawerSectionHeader("Vertical Position")
-                                        }
-                                        item {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                listOf("Low" to 0.06f, "Default" to 0.11f, "High" to 0.18f).forEach { (lbl, pad) ->
-                                                    val active = kotlin.math.abs(playbackPreferences.subtitleBottomPadding - pad) < 0.02f
-                                                    DrawerChipButton(lbl, active, Modifier.weight(1f)) {
-                                                        onUpdatePreferences(playbackPreferences.copy(subtitleBottomPadding = pad))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                PlayerDrawerTab.SETTINGS -> {
-                                    item {
-                                        DrawerSectionHeader("Dialogue Audio Boost")
-                                    }
-                                    item {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                            listOf(0 to "Off", 3 to "+3dB", 6 to "+6dB", 9 to "+9dB", 12 to "+12dB").forEach { (db, lbl) ->
-                                                DrawerChipButton(lbl, playbackPreferences.audioBoostDb == db, Modifier.weight(1f)) {
-                                                    onUpdatePreferences(playbackPreferences.copy(audioBoostDb = db))
-                                                    toastLabel = if (db == 0) "Audio Boost Off" else "Audio Boost +${db} dB"
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if (isTv) {
-                                        item {
-                                            DrawerSectionHeader("TV Display Sync")
-                                        }
-                                        item {
-                                            DrawerOptionRow(
-                                                label = "Auto Frame-Rate Matching (24Hz / 60Hz)",
-                                                selected = playbackPreferences.tvAutoFrameRate,
-                                                onClick = {
-                                                    val next = !playbackPreferences.tvAutoFrameRate
-                                                    onUpdatePreferences(playbackPreferences.copy(tvAutoFrameRate = next))
-                                                    if (!next) {
-                                                        TvFrameRateMatcher.restoreDefaultMode(activity)
-                                                        matchedDisplayHz = null
-                                                    }
-                                                    toastLabel = if (next) "TV Frame-Rate Matching On" else "TV Frame-Rate Matching Off"
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    item {
-                                        DrawerSectionHeader("Decoder Compatibility")
-                                    }
-                                    item {
-                                        DrawerOptionRow(
-                                            label = "Hardware + FFmpeg Fallback (Auto)",
-                                            selected = !preferExtensionDecoders,
-                                            onClick = {
-                                                preferExtensionDecoders = false
-                                                drawerTab = null
-                                            }
-                                        )
-                                    }
-                                    item {
-                                        DrawerOptionRow(
-                                            label = "Prefer FFmpeg Software Decoders",
-                                            selected = preferExtensionDecoders,
-                                            onClick = {
-                                                preferExtensionDecoders = true
-                                                drawerTab = null
-                                            }
-                                        )
-                                    }
-
-                                    if (!isOffline && !isSmb) {
-                                        item {
-                                            DrawerSectionHeader("Direct Play & Stream Quality")
-                                        }
-                                        item {
-                                            DrawerOptionRow(
-                                                label = "Direct Play Only (No Transcoding)",
-                                                selected = directPlayOnly,
-                                                onClick = {
-                                                    val next = !directPlayOnly
-                                                    onUpdatePreferences(playbackPreferences.copy(directPlayOnly = next))
-                                                    if (next) {
-                                                        streamProfile = StreamProfile.DIRECT
-                                                        directEndpointStage = 0
-                                                        toastLabel = "Direct Play Only enabled — no server transcoding"
-                                                    } else {
-                                                        toastLabel = "Server HLS transcoding allowed"
-                                                    }
-                                                }
-                                            )
-                                        }
-                                        if (directPlayOnly) {
-                                            item {
-                                                Text(
-                                                    text = "Original video plays directly via hardware or built-in FFmpeg decoders. Turn off Direct Play Only above to use HLS transcoding.",
-                                                    color = TextSecondary,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 15.sp,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        } else {
-                                            items(StreamProfile.entries) { profile ->
-                                                DrawerOptionRow(
-                                                    label = profile.label,
-                                                    selected = streamProfile == profile,
-                                                    onClick = {
-                                                        directEndpointStage = 0
-                                                        streamProfile = profile
-                                                        drawerTab = null
-                                                    }
-                                                )
-                                            }
-                                        }
-                                        item {
-                                            DrawerSectionHeader("External Player")
-                                        }
-                                        item {
-                                            DrawerOptionRow(
-                                                label = "Open in External Player (VLC / MX / Nova)",
-                                                selected = false,
-                                                onClick = {
-                                                    val sess = jellyfinSession
-                                                    val currentJf = jfItem ?: initialItem.jellyfinItem
-                                                    if (sess != null && currentJf != null) {
-                                                        exoPlayer.pause()
-                                                        val directUrl = JellyfinClient.directStreamUrl(sess, currentJf)
-                                                        val opened = launchExternalVideoPlayer(
-                                                            context = context,
-                                                            streamUrl = directUrl,
-                                                            title = initialItem.name,
-                                                            positionMs = exoPlayer.currentPosition
-                                                        )
-                                                        toastLabel = if (opened) {
-                                                            "Opening in external player..."
-                                                        } else {
-                                                            "No external video player installed"
-                                                        }
-                                                    }
-                                                    drawerTab = null
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    item {
-                                        DrawerSectionHeader("Video Aspect Ratio")
-                                    }
-                                    items(resizeModes.indices.toList()) { idx ->
-                                        DrawerOptionRow(
-                                            label = resizeModes[idx].second,
-                                            selected = resizeModeIndex == idx,
-                                            onClick = {
-                                                resizeModeIndex = idx
-                                                drawerTab = null
-                                            }
-                                        )
-                                    }
-
-                                    if (chapters.isNotEmpty()) {
-                                        item {
-                                            DrawerSectionHeader("Chapters")
-                                        }
-                                        items(chapters) { ch ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(CarbonElevated.copy(alpha = 0.65f))
-                                                    .bouncyClickable(
-                                                        scaleDown = 0.97f,
-                                                        focusShape = RoundedCornerShape(12.dp),
-                                                        focusScale = 1.02f
-                                                    ) {
-                                                        val target = ch.startSeconds * 1000L
-                                                        exoPlayer.seekTo(target)
-                                                        positionMs = target
-                                                        drawerTab = null
-                                                    }
-                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = ch.name ?: "Chapter",
-                                                    color = TextPrimary,
-                                                    fontSize = 13.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(
-                                                    text = formatDurationMs(ch.startSeconds * 1000L),
-                                                    color = CinemaAmber,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                PlayerDrawerTab.SPEED -> {
-                                    items(listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)) { rate ->
-                                        DrawerOptionRow(
-                                            label = if (rate == 1.0f) "Normal (1.0x)" else "${rate}x",
-                                            selected = playbackSpeed == rate,
-                                            onClick = {
-                                                playbackSpeed = rate
-                                                drawerTab = null
-                                            }
-                                        )
-                                    }
-                                }
-
-                                PlayerDrawerTab.SLEEP -> {
-                                    items(SleepTimerOption.entries) { option ->
-                                        DrawerOptionRow(
-                                            label = option.label,
-                                            selected = sleepOption == option,
-                                            onClick = {
-                                                sleepOption = option
-                                                sleepEndMs = if (option.minutes > 0) {
-                                                    System.currentTimeMillis() + option.minutes * 60_000L
-                                                } else {
-                                                    0L
-                                                }
-                                                toastLabel = if (option == SleepTimerOption.OFF) {
-                                                    "Sleep timer off"
-                                                } else {
-                                                    "Sleep timer: ${option.label}"
-                                                }
-                                                drawerTab = null
-                                            }
-                                        )
-                                    }
-                                }
-
-                                PlayerDrawerTab.INFO -> {
-                                    val infoRows = listOfNotNull(
-                                        "Title" to (initialItem.seriesName?.let { "$it · ${initialItem.name}" } ?: initialItem.name),
-                                        "Source" to when {
-                                            isOffline -> "Offline Local Storage"
-                                            isSmb -> "SMB2/SMB3 (${initialItem.smbShare?.displayName ?: "Share"})"
-                                            directPlayOnly -> "Jellyfin (Direct Play Only · $activeDirectEndpointLabel)"
-                                            !effectiveProfile.isHls -> "Jellyfin (Direct · $activeDirectEndpointLabel)"
-                                            else -> "Jellyfin (${effectiveProfile.shortLabel})"
-                                        },
-                                        "Resolution" to listOf(telemetry.resolutionTag, telemetry.dimensionsText)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · ")
-                                            .ifBlank { "Detecting..." },
-                                        "Dynamic Range" to telemetry.hdrTag.ifBlank { "SDR" },
-                                        "Video Codec" to telemetry.videoCodec,
-                                        "Decoder Mode" to if (preferExtensionDecoders) "FFmpeg Software Priority" else "Hardware + FFmpeg Fallback",
-                                        telemetry.frameRate.takeIf { it.isNotBlank() }?.let { "Frame Rate" to it },
-                                        matchedDisplayHz?.let { "TV Refresh Rate" to String.format("%.2f Hz", it) },
-                                        telemetry.videoBitrate.takeIf { it.isNotBlank() }?.let { "Video Bitrate" to it },
-                                        "Audio" to listOf(telemetry.audioCodec, telemetry.audioChannels)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · ")
-                                            .ifBlank { "Hardware / FFmpeg" },
-                                        if (playbackPreferences.audioBoostDb > 0) "Audio Boost" to "+${playbackPreferences.audioBoostDb} dB" else null,
-                                        "Subtitle" to telemetry.activeSubtitle,
-                                        if (subtitleOffsetMs != 0L) "Subtitle Delay" to String.format("%+.2fs", subtitleOffsetMs / 1000.0) else null,
-                                        "Aspect Mode" to currentResizeLabel,
-                                        initialItem.smbRelativePath?.takeIf { it.isNotBlank() }?.let { "File Path" to it.replace('\\', '/') }
-                                    )
-
-                                    items(infoRows) { (k, v) ->
-                                        MediaInfoRow(label = k, value = v)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MinimalHudIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color = Color.White,
-    iconSize: Dp = 23.dp,
-    hitSize: Dp = 40.dp,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .size(hitSize)
-            .clip(RoundedCornerShape(10.dp))
-            .bouncyClickable(
-                scaleDown = 0.88f,
-                focusShape = RoundedCornerShape(10.dp),
-                focusScale = 1.1f,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
-    }
-}
-
-/**
- * Sleek frosted vertical pill slider for Volume (right edge) and Brightness (left edge),
- * matching the reference screenshot with direct drag control and Cinema Amber fill.
- */
-@Composable
-private fun SideVerticalSliderPill(
-    icon: ImageVector,
-    fraction: Float,
-    onDragFraction: (Float) -> Unit
-) {
-    val clamped = fraction.coerceIn(0f, 1f)
-    var trackHeightPx by remember { mutableFloatStateOf(1f) }
-
-    Surface(
-        color = Color(0xCC111319),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .width(50.dp)
-                .padding(vertical = 14.dp, horizontal = 8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .width(24.dp)
-                    .height(114.dp)
-                    .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            val next = 1f - (offset.y / trackHeightPx)
-                            onDragFraction(next)
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures { change, _ ->
-                            change.consume()
-                            val next = 1f - (change.position.y / trackHeightPx)
-                            onDragFraction(next)
-                        }
-                    },
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(5.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color.White.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(clamped.coerceIn(0.02f, 1f))
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(CinemaAmber)
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "${(clamped * 100).toInt()}%",
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-/**
- * Custom cinema timeline scrubber matching the reference screenshot:
- * slim rounded track, buffered preview, Cinema Amber progress fill, and a crisp vertical pill thumb.
- */
-@Composable
-private fun CinemaSeekBar(
-    positionMs: Long,
-    bufferedMs: Long,
-    durationMs: Long,
-    onScrub: (Long) -> Unit,
-    onScrubEnd: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var barWidthPx by remember { mutableFloatStateOf(1f) }
-    var lastDraggedMs by remember { mutableLongStateOf(positionMs) }
-
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    val progressFrac = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val bufferFrac = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-
-    Box(
-        modifier = modifier
-            .height(28.dp)
-            .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(safeDuration) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                    val target = (frac * safeDuration).toLong()
-                    onScrubEnd(target)
-                }
-            }
-            .pointerInput(safeDuration) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                        lastDraggedMs = (frac * safeDuration).toLong()
-                        onScrub(lastDraggedMs)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        val frac = (change.position.x / barWidthPx).coerceIn(0f, 1f)
-                        lastDraggedMs = (frac * safeDuration).toLong()
-                        onScrub(lastDraggedMs)
-                    },
-                    onDragEnd = {
-                        onScrubEnd(lastDraggedMs)
-                    },
-                    onDragCancel = {
-                        onScrubEnd(lastDraggedMs)
-                    }
-                )
+            isTv = isTv,
+            isSmb = isSmb,
+            isLocked = isLocked,
+            isPlaying = isPlaying,
+            initialItem = initialItem,
+            resolvedLogoUrl = resolvedLogoUrl,
+            logoLoadFailed = logoLoadFailed,
+            onLogoError = { logoLoadFailed = true },
+            currentResizeLabel = currentResizeLabel,
+            skipBackSeconds = skipBackSeconds,
+            skipForwardSeconds = skipForwardSeconds,
+            displayedPos = displayedPos,
+            bufferedMs = bufferedMs,
+            durationMs = durationMs,
+            remainingMs = remainingMs,
+            showElapsedTime = showElapsedTime,
+            streamProfile = streamProfile,
+            playbackSpeed = playbackSpeed,
+            sleepOption = sleepOption,
+            sleepRemainingMin = sleepRemainingMin,
+            qualityBadgeText = qualityBadgeText,
+            hasActiveSub = hasActiveSub,
+            playPauseFocusRequester = playPauseFocusRequester,
+            onBack = onBack,
+            onUnlock = {
+                isLocked = false
+                hudInteractionTick++
             },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        // Track background + buffered + Cinema Amber elapsed fill
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color.White.copy(alpha = 0.22f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(bufferFrac)
-                    .fillMaxHeight()
-                    .background(Color.White.copy(alpha = 0.34f))
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progressFrac)
-                    .fillMaxHeight()
-                    .background(CinemaAmber)
+            onLock = {
+                isLocked = true
+                hudInteractionTick++
+            },
+            onToggleOrientation = {
+                isLandscape = !isLandscape
+                hudInteractionTick++
+            },
+            onEnterPip = { mainActivity?.enterPlayerPipMode(videoWidth, videoHeight) },
+            onCycleResize = {
+                resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                toastLabel = "Aspect: ${resizeModes[resizeModeIndex].second}"
+                hudInteractionTick++
+            },
+            onSeekByDelta = ::seekByDelta,
+            onTogglePlayPause = {
+                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                hudInteractionTick++
+            },
+            onScrub = { nextMs ->
+                isScrubbing = true
+                scrubPositionMs = nextMs
+                hudInteractionTick++
+            },
+            onScrubEnd = { finalMs ->
+                exoPlayer.seekTo(finalMs)
+                positionMs = finalMs
+                latestPositionRef.set(finalMs)
+                isScrubbing = false
+                hudInteractionTick++
+            },
+            onToggleElapsedTime = {
+                showElapsedTime = !showElapsedTime
+                hudInteractionTick++
+            },
+            onOpenDrawer = { tab -> drawerTab = tab }
+        )
+
+        if (playerError != null && !isInPipMode) {
+            PlayerErrorOverlay(
+                errorMessage = playerError!!,
+                errorDetail = playerErrorDetail,
+                isOffline = isOffline,
+                isSmb = isSmb,
+                isHls = effectiveProfile.isHls,
+                directPlayOnly = directPlayOnly,
+                preferExtensionDecoders = preferExtensionDecoders,
+                canOpenExternalPlayer = !isOffline && !isSmb && jellyfinSession != null && (jfItem ?: initialItem.jellyfinItem) != null,
+                onRetry = {
+                    autoRetryCount = 0
+                    directEndpointStage = 0
+                    playerError = null
+                    playerErrorDetail = null
+                    retryCounter++
+                },
+                onSwitchDirectPlay = {
+                    autoRetryCount = 0
+                    directEndpointStage = 0
+                    playerError = null
+                    playerErrorDetail = null
+                    streamProfile = StreamProfile.DIRECT
+                },
+                onEnableFfmpegMode = {
+                    autoRetryCount = 0
+                    directEndpointStage = 0
+                    playerError = null
+                    playerErrorDetail = null
+                    preferExtensionDecoders = true
+                },
+                onSwitchHls720 = {
+                    autoRetryCount = 0
+                    streamProfile = StreamProfile.HLS_720
+                    playerError = null
+                    playerErrorDetail = null
+                },
+                onOpenExternalPlayer = {
+                    val currentJf = jfItem ?: initialItem.jellyfinItem
+                    if (jellyfinSession != null && currentJf != null) {
+                        val directUrl = JellyfinClient.directStreamUrl(jellyfinSession, currentJf)
+                        val opened = launchExternalVideoPlayer(
+                            context = context,
+                            streamUrl = directUrl,
+                            title = initialItem.name,
+                            positionMs = positionMs
+                        )
+                        if (!opened) {
+                            toastLabel = "No external video player found (install VLC or MX Player)"
+                        }
+                    }
+                },
+                onClose = onBack
             )
         }
 
-        // Tall Crisp Vertical Pill Handle (matching screenshot)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (progressFrac > 0.002f) {
-                Spacer(Modifier.weight(progressFrac))
-            }
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White)
-            )
-            val rest = (1f - progressFrac).coerceAtLeast(0f)
-            if (rest > 0.002f) {
-                Spacer(Modifier.weight(rest))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DrawerSectionHeader(title: String) {
-    Text(
-        text = title.uppercase(),
-        color = TextMuted,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.8.sp,
-        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-    )
-}
-
-@Composable
-private fun MediaInfoRow(label: String, value: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(CarbonElevated.copy(alpha = 0.55f))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        Text(
-            text = label,
-            color = TextMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            color = TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun DrawerOptionRow(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) CinemaAmber.copy(alpha = 0.16f) else CarbonElevated.copy(alpha = 0.5f))
-            .border(
-                width = 1.dp,
-                color = if (selected) CinemaAmber.copy(alpha = 0.45f) else Color.Transparent,
-                shape = RoundedCornerShape(12.dp)
-            )
-            .bouncyClickable(
-                scaleDown = 0.97f,
-                focusShape = RoundedCornerShape(12.dp),
-                focusScale = 1.02f,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            color = if (selected) CinemaAmber else TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        if (selected) {
-            Icon(Icons.Default.Check, contentDescription = "Selected", tint = CinemaAmber, modifier = Modifier.size(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun DrawerMiniPill(
-    label: String,
-    highlight: Boolean = false,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = if (highlight) CinemaAmber.copy(alpha = 0.22f) else CarbonSurface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, if (highlight) CinemaAmber.copy(alpha = 0.6f) else HairlineBorder),
-        modifier = Modifier.bouncyClickable(
-            scaleDown = 0.94f,
-            focusShape = RoundedCornerShape(8.dp),
-            focusScale = 1.04f,
-            onClick = onClick
-        )
-    ) {
-        Text(
-            text = label,
-            color = if (highlight) CinemaAmber else TextPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-        )
-    }
-}
-
-@Composable
-private fun DrawerChipButton(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) CinemaAmber else CarbonElevated.copy(alpha = 0.65f))
-            .border(
-                width = 1.dp,
-                color = if (selected) CinemaAmber else HairlineBorder,
-                shape = RoundedCornerShape(10.dp)
-            )
-            .bouncyClickable(
-                scaleDown = 0.95f,
-                focusShape = RoundedCornerShape(10.dp),
-                focusScale = 1.04f,
-                onClick = onClick
-            )
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (selected) ObsidianBg else TextPrimary,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+        PlayerSettingsDrawer(
+            visible = drawerTab != null && !isInPipMode,
+            drawerTab = drawerTab,
+            trackSubTab = trackSubTab,
+            onSelectTrackSubTab = { trackSubTab = it },
+            telemetry = telemetry,
+            isTv = isTv,
+            isOffline = isOffline,
+            isSmb = isSmb,
+            directPlayOnly = directPlayOnly,
+            effectiveProfile = effectiveProfile,
+            streamProfile = streamProfile,
+            preferExtensionDecoders = preferExtensionDecoders,
+            activeDirectEndpointLabel = activeDirectEndpointLabel,
+            embeddedAudioTracks = embeddedAudioTracks,
+            embeddedSubtitleTracks = embeddedSubtitleTracks,
+            jfItem = jfItem,
+            selectedServerAudioIndex = selectedServerAudioIndex,
+            selectedExternalSubIndex = selectedExternalSubIndex,
+            hasActiveSub = hasActiveSub,
+            subtitleOffsetMs = subtitleOffsetMs,
+            playbackPreferences = playbackPreferences,
+            matchedDisplayHz = matchedDisplayHz,
+            resizeLabels = resizeModes.map { it.second },
+            resizeModeIndex = resizeModeIndex,
+            chapters = chapters,
+            playbackSpeed = playbackSpeed,
+            sleepOption = sleepOption,
+            initialItem = initialItem,
+            onDismiss = { drawerTab = null },
+            onSelectEmbeddedAudio = { opt ->
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex))
+                    .build()
+                drawerTab = null
+            },
+            onSelectServerAudio = { trackIndex ->
+                selectedServerAudioIndex = trackIndex
+                if (!streamProfile.isHls) streamProfile = StreamProfile.HLS_1080
+                drawerTab = null
+            },
+            onDisableSubtitles = {
+                selectedExternalSubIndex = null
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+                drawerTab = null
+            },
+            onSelectEmbeddedSubtitle = { opt ->
+                selectedExternalSubIndex = null
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex))
+                    .build()
+                drawerTab = null
+            },
+            onSelectExternalSubtitle = { trackIndex ->
+                selectedExternalSubIndex = trackIndex
+                drawerTab = null
+            },
+            onUpdateSubtitleOffset = { subtitleOffsetMs = it },
+            onUpdatePreferences = onUpdatePreferences,
+            onToggleTvAutoFrameRate = { next ->
+                onUpdatePreferences(playbackPreferences.copy(tvAutoFrameRate = next))
+                if (!next) {
+                    TvFrameRateMatcher.restoreDefaultMode(activity)
+                    matchedDisplayHz = null
+                }
+                toastLabel = if (next) "TV Frame-Rate Matching On" else "TV Frame-Rate Matching Off"
+            },
+            onSetPreferExtensionDecoders = { prefer ->
+                preferExtensionDecoders = prefer
+                drawerTab = null
+            },
+            onToggleDirectPlayOnly = { next ->
+                onUpdatePreferences(playbackPreferences.copy(directPlayOnly = next))
+                if (next) {
+                    streamProfile = StreamProfile.DIRECT
+                    directEndpointStage = 0
+                    toastLabel = "Direct Play Only enabled — no server transcoding"
+                } else {
+                    toastLabel = "Server HLS transcoding allowed"
+                }
+            },
+            onSelectStreamProfile = { profile ->
+                directEndpointStage = 0
+                streamProfile = profile
+                drawerTab = null
+            },
+            onOpenExternalPlayer = {
+                val sess = jellyfinSession
+                val currentJf = jfItem ?: initialItem.jellyfinItem
+                if (sess != null && currentJf != null) {
+                    exoPlayer.pause()
+                    val directUrl = JellyfinClient.directStreamUrl(sess, currentJf)
+                    val opened = launchExternalVideoPlayer(
+                        context = context,
+                        streamUrl = directUrl,
+                        title = initialItem.name,
+                        positionMs = exoPlayer.currentPosition
+                    )
+                    toastLabel = if (opened) {
+                        "Opening in external player..."
+                    } else {
+                        "No external video player installed"
+                    }
+                }
+                drawerTab = null
+            },
+            onSelectResizeMode = { idx ->
+                resizeModeIndex = idx
+                drawerTab = null
+            },
+            onSeekChapter = { target ->
+                exoPlayer.seekTo(target)
+                positionMs = target
+                latestPositionRef.set(target)
+                drawerTab = null
+            },
+            onSelectPlaybackSpeed = { rate ->
+                playbackSpeed = rate
+                drawerTab = null
+            },
+            onSelectSleepOption = { option ->
+                sleepOption = option
+                sleepEndMs = if (option.minutes > 0) {
+                    System.currentTimeMillis() + option.minutes * 60_000L
+                } else {
+                    0L
+                }
+                toastLabel = if (option == SleepTimerOption.OFF) {
+                    "Sleep timer off"
+                } else {
+                    "Sleep timer: ${option.label}"
+                }
+                drawerTab = null
+            },
+            onShowToast = { toastLabel = it }
         )
     }
 }

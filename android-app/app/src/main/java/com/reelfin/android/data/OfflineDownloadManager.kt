@@ -19,9 +19,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -44,7 +44,7 @@ object OfflineDownloadManager {
     private var initialized = false
 
     private val downloadHttpClient by lazy {
-        OkHttpClient.Builder()
+        JellyfinClient.newHttpClientBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -55,7 +55,7 @@ object OfflineDownloadManager {
     }
 
     private val subtitleHttpClient by lazy {
-        OkHttpClient.Builder()
+        JellyfinClient.newHttpClientBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)
@@ -67,8 +67,9 @@ object OfflineDownloadManager {
     fun initialize(context: Context) {
         if (initialized) return
         initialized = true
+        val appContext = context.applicationContext
         scope.launch {
-            val db = SmbCatalogDatabase(context.applicationContext)
+            val db = SmbCatalogDatabase.getInstance(appContext)
             val rows = db.getAllDownloads()
             val cleaned = LinkedHashMap<String, OfflineDownloadRecord>()
             for (row in rows) {
@@ -93,7 +94,12 @@ object OfflineDownloadManager {
                     cleaned[adjusted.itemId] = adjusted
                 }
             }
-            _downloads.value = cleaned
+            _downloads.update { current ->
+                // Preserve any downloads started concurrently before initialize() finished loading
+                LinkedHashMap<String, OfflineDownloadRecord>(cleaned).apply {
+                    putAll(current)
+                }
+            }
         }
     }
 
@@ -197,7 +203,7 @@ object OfflineDownloadManager {
             createdMs = System.currentTimeMillis()
         )
 
-        val db = SmbCatalogDatabase(appContext)
+        val db = SmbCatalogDatabase.getInstance(appContext)
         updateState(db, initial)
 
         val job = scope.launch {
@@ -456,13 +462,15 @@ object OfflineDownloadManager {
     fun cancelOrDeleteDownload(context: Context, itemId: String) {
         activeJobs.remove(itemId)?.cancel()
         val appContext = context.applicationContext
-        val existing = _downloads.value[itemId]
-        val nextMap = _downloads.value.toMutableMap().apply { remove(itemId) }
-        _downloads.value = nextMap
+        var removed: OfflineDownloadRecord? = null
+        _downloads.update { current ->
+            removed = current[itemId]
+            current - itemId
+        }
 
         scope.launch {
-            val db = SmbCatalogDatabase(appContext)
-            val rec = existing ?: db.getDownloadById(itemId)
+            val db = SmbCatalogDatabase.getInstance(appContext)
+            val rec = removed ?: db.getDownloadById(itemId)
             if (rec != null) {
                 if (rec.localVideoPath.isNotBlank()) {
                     runCatching { File(rec.localVideoPath).delete() }
@@ -477,21 +485,28 @@ object OfflineDownloadManager {
     }
 
     fun updateOfflinePosition(context: Context, itemId: String, positionMs: Long, durationMs: Long) {
-        val current = _downloads.value[itemId] ?: return
-        val updated = current.copy(
-            positionMs = positionMs.coerceAtLeast(0L),
-            durationMs = if (durationMs > 0L) durationMs else current.durationMs
-        )
-        _downloads.value = _downloads.value + (itemId to updated)
-        scope.launch {
-            SmbCatalogDatabase(context.applicationContext)
-                .updateDownloadPlaybackPosition(itemId, positionMs, durationMs)
+        val appContext = context.applicationContext
+        var didUpdate = false
+        _downloads.update { current ->
+            val existing = current[itemId] ?: return@update current
+            didUpdate = true
+            val updated = existing.copy(
+                positionMs = positionMs.coerceAtLeast(0L),
+                durationMs = if (durationMs > 0L) durationMs else existing.durationMs
+            )
+            current + (itemId to updated)
+        }
+        if (didUpdate) {
+            scope.launch {
+                SmbCatalogDatabase.getInstance(appContext)
+                    .updateDownloadPlaybackPosition(itemId, positionMs, durationMs)
+            }
         }
     }
 
     private fun updateState(db: SmbCatalogDatabase, record: OfflineDownloadRecord) {
         db.upsertDownload(record)
-        _downloads.value = _downloads.value + (record.itemId to record)
+        _downloads.update { current -> current + (record.itemId to record) }
     }
 
     fun formatBytes(bytes: Long): String {

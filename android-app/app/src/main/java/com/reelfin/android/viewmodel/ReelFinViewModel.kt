@@ -1,0 +1,760 @@
+package com.reelfin.android.viewmodel
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.reelfin.android.BuildConfig
+import com.reelfin.android.data.AppReleaseInfo
+import com.reelfin.android.data.AppSourceMode
+import com.reelfin.android.data.AppUpdater
+import com.reelfin.android.data.InstallLaunchStatus
+import com.reelfin.android.data.JellyfinClient
+import com.reelfin.android.data.JellyfinItem
+import com.reelfin.android.data.MediaOrigin
+import com.reelfin.android.data.OfflineDownloadManager
+import com.reelfin.android.data.PlaybackPreferences
+import com.reelfin.android.data.ServerSession
+import com.reelfin.android.data.SessionManager
+import com.reelfin.android.data.SmbShareConfig
+import com.reelfin.android.data.UnifiedMediaItem
+import com.reelfin.android.data.UnifiedMediaMapper
+import com.reelfin.android.data.UpdateDownloadProgress
+import com.reelfin.android.smb.IndexedSmbFolder
+import com.reelfin.android.smb.OfflineDownloadRecord
+import com.reelfin.android.smb.SmbCatalogDatabase
+import com.reelfin.android.smb.SmbLibraryScraper
+import com.reelfin.android.smb.SmbScrapeProgress
+import com.reelfin.android.tv.TvWatchNextManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class NavTab(val id: String, val label: String) {
+    Home("home", "Home"),
+    Movies("movies", "Movies"),
+    Series("series", "Series"),
+    Folders("folders", "Folders"),
+    MyList("mylist", "My List"),
+    Search("search", "Search")
+}
+
+enum class SourceFilter(val label: String) {
+    ALL("All"),
+    JELLYFIN("Jellyfin"),
+    SMB("SMB")
+}
+
+data class ActivePlayback(
+    val item: UnifiedMediaItem,
+    val nextEpisode: UnifiedMediaItem? = null
+)
+
+data class ReelFinUiState(
+    val sourceMode: AppSourceMode? = null,
+    val savedSessions: List<ServerSession> = emptyList(),
+    val session: ServerSession? = null,
+    val addingNewAccount: Boolean = false,
+    val playbackPreferences: PlaybackPreferences = PlaybackPreferences(),
+    val smbShares: List<SmbShareConfig> = emptyList(),
+    val indexedFolders: List<IndexedSmbFolder> = emptyList(),
+    val smbSetupDismissed: Boolean = false,
+    val jellyfinSetupSkipped: Boolean = false,
+    val activeTab: NavTab = NavTab.Home,
+    val sourceFilter: SourceFilter = SourceFilter.ALL,
+    val resumeItems: List<UnifiedMediaItem> = emptyList(),
+    val nextUpItems: List<UnifiedMediaItem> = emptyList(),
+    val libraryItems: List<UnifiedMediaItem> = emptyList(),
+    val collections: List<UnifiedMediaItem> = emptyList(),
+    val selectedCollection: UnifiedMediaItem? = null,
+    val showDownloadsScreen: Boolean = false,
+    val selectedItem: UnifiedMediaItem? = null,
+    val activePlayback: ActivePlayback? = null,
+    val loading: Boolean = false,
+    val loadError: String? = null,
+    val searchQuery: String = "",
+    val scrapeProgress: SmbScrapeProgress = SmbScrapeProgress(),
+    val availableUpdate: AppReleaseInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val checkingUpdate: Boolean = false,
+    val updateStatusNote: String? = null,
+    val updateProgress: UpdateDownloadProgress = UpdateDownloadProgress(),
+    val installLaunchStatus: InstallLaunchStatus? = null
+)
+
+class ReelFinViewModel(application: Application) : AndroidViewModel(application) {
+
+    val sessionManager = SessionManager(application)
+    val smbDb: SmbCatalogDatabase = SmbCatalogDatabase.getInstance(application)
+    val offlineDownloads: StateFlow<Map<String, OfflineDownloadRecord>> = OfflineDownloadManager.downloads
+
+    private val initialShares = sessionManager.loadSmbShares()
+    private val _uiState = MutableStateFlow(
+        ReelFinUiState(
+            sourceMode = sessionManager.loadSourceMode(),
+            savedSessions = sessionManager.loadSavedSessions(),
+            session = sessionManager.loadSession(),
+            playbackPreferences = sessionManager.loadPlaybackPreferences(),
+            smbShares = initialShares,
+            indexedFolders = smbDb.getIndexedFolders(),
+            smbSetupDismissed = initialShares.isNotEmpty()
+        )
+    )
+    val uiState: StateFlow<ReelFinUiState> = _uiState.asStateFlow()
+
+    private var refreshJob: Job? = null
+    private var hasAutoBackfilled = false
+
+    init {
+        OfflineDownloadManager.initialize(application)
+        viewModelScope.launch {
+            val latest = AppUpdater.checkForUpdate()
+            if (latest != null) {
+                _uiState.update { it.copy(availableUpdate = latest, showUpdateDialog = true) }
+            }
+        }
+        maybeRunAutoBackfill(_uiState.value.sourceMode)
+        refreshLibrary()
+    }
+
+    private fun maybeRunAutoBackfill(mode: AppSourceMode?) {
+        val wantsSmb = mode == AppSourceMode.SMB || mode == AppSourceMode.BOTH
+        if (wantsSmb && !hasAutoBackfilled) {
+            hasAutoBackfilled = true
+            viewModelScope.launch {
+                val updated = SmbLibraryScraper.backfillMissingMetadata(
+                    db = smbDb,
+                    onProgress = { prog -> _uiState.update { it.copy(scrapeProgress = prog) } }
+                )
+                if (updated > 0) {
+                    refreshLibrary()
+                }
+            }
+        }
+    }
+
+    fun selectSourceMode(chosen: AppSourceMode) {
+        sessionManager.saveSourceMode(chosen)
+        _uiState.update { state ->
+            state.copy(
+                sourceMode = chosen,
+                jellyfinSetupSkipped = false,
+                smbSetupDismissed = state.smbShares.isNotEmpty(),
+                activeTab = NavTab.Home,
+                sourceFilter = SourceFilter.ALL
+            )
+        }
+        maybeRunAutoBackfill(chosen)
+        refreshLibrary()
+    }
+
+    fun switchSourceModeFromSettings(mode: AppSourceMode) {
+        sessionManager.saveSourceMode(mode)
+        _uiState.update { state ->
+            state.copy(
+                sourceMode = mode,
+                jellyfinSetupSkipped = false,
+                activeTab = if (mode == AppSourceMode.JELLYFIN && state.activeTab == NavTab.Folders) {
+                    NavTab.Home
+                } else {
+                    state.activeTab
+                },
+                smbSetupDismissed = if ((mode == AppSourceMode.SMB || mode == AppSourceMode.BOTH) && state.smbShares.isEmpty()) {
+                    false
+                } else {
+                    state.smbSetupDismissed
+                }
+            )
+        }
+        maybeRunAutoBackfill(mode)
+        refreshLibrary()
+    }
+
+    fun clearSourceMode() {
+        sessionManager.clearSourceMode()
+        _uiState.update { it.copy(sourceMode = null, addingNewAccount = false) }
+    }
+
+    fun startAddNewAccount() {
+        _uiState.update { state ->
+            val nextMode = if (state.sourceMode == AppSourceMode.SMB) {
+                sessionManager.saveSourceMode(AppSourceMode.BOTH)
+                AppSourceMode.BOTH
+            } else {
+                state.sourceMode
+            }
+            state.copy(sourceMode = nextMode, addingNewAccount = true)
+        }
+    }
+
+    fun cancelAddNewAccount() {
+        _uiState.update { it.copy(addingNewAccount = false) }
+    }
+
+    fun skipJellyfinToSmb() {
+        _uiState.update { it.copy(jellyfinSetupSkipped = true) }
+    }
+
+    fun onJellyfinConnected(saved: ServerSession) {
+        sessionManager.saveSession(saved)
+        val allSaved = sessionManager.loadSavedSessions()
+        _uiState.update {
+            it.copy(
+                savedSessions = allSaved,
+                session = saved,
+                addingNewAccount = false,
+                collections = emptyList(),
+                libraryItems = emptyList(),
+                resumeItems = emptyList(),
+                nextUpItems = emptyList()
+            )
+        }
+        refreshLibrary()
+    }
+
+    fun switchProfile(profileKey: String) {
+        val switched = sessionManager.switchActiveSession(profileKey) ?: return
+        _uiState.update {
+            it.copy(
+                session = switched,
+                collections = emptyList(),
+                libraryItems = emptyList(),
+                resumeItems = emptyList(),
+                nextUpItems = emptyList()
+            )
+        }
+        refreshLibrary()
+    }
+
+    fun removeProfile(profileKey: String) {
+        val nextActive = sessionManager.removeSavedSession(profileKey)
+        val remaining = sessionManager.loadSavedSessions()
+        _uiState.update {
+            it.copy(
+                savedSessions = remaining,
+                session = nextActive,
+                collections = emptyList(),
+                libraryItems = emptyList(),
+                resumeItems = emptyList(),
+                nextUpItems = emptyList()
+            )
+        }
+        refreshLibrary()
+    }
+
+    fun updatePlaybackPreferences(next: PlaybackPreferences) {
+        sessionManager.savePlaybackPreferences(next)
+        _uiState.update { it.copy(playbackPreferences = next) }
+    }
+
+    fun upsertSmbShare(share: SmbShareConfig) {
+        val updated = sessionManager.upsertSmbShare(share)
+        _uiState.update { it.copy(smbShares = updated) }
+        refreshLibrary()
+    }
+
+    fun deleteSmbShare(share: SmbShareConfig) {
+        val updated = sessionManager.removeSmbShare(share.id)
+        smbDb.deleteByShare(share.id)
+        val folders = smbDb.getIndexedFolders()
+        _uiState.update { it.copy(smbShares = updated, indexedFolders = folders) }
+        refreshLibrary()
+    }
+
+    fun removeIndexedFolder(folderId: String) {
+        smbDb.removeIndexedFolder(folderId)
+        val folders = smbDb.getIndexedFolders()
+        _uiState.update { it.copy(indexedFolders = folders) }
+    }
+
+    fun finishSmbSetup() {
+        _uiState.update { it.copy(smbSetupDismissed = true) }
+        refreshLibrary()
+    }
+
+    fun triggerScrapeFolder(share: SmbShareConfig, folderPath: String, mediaKind: String) {
+        val folder = IndexedSmbFolder(
+            shareId = share.id,
+            folderPath = folderPath,
+            mediaKind = mediaKind
+        )
+        smbDb.upsertIndexedFolder(folder)
+        _uiState.update { it.copy(indexedFolders = smbDb.getIndexedFolders()) }
+        viewModelScope.launch {
+            SmbLibraryScraper.scrapeIndexedFolder(
+                context = getApplication(),
+                share = share,
+                folder = folder,
+                db = smbDb,
+                onProgress = { prog -> _uiState.update { it.copy(scrapeProgress = prog) } }
+            )
+            _uiState.update { it.copy(indexedFolders = smbDb.getIndexedFolders()) }
+            refreshLibrary()
+        }
+    }
+
+    fun triggerRescanAllSmb() {
+        val currentShares = _uiState.value.smbShares.associateBy { it.id }
+        val folders = smbDb.getIndexedFolders()
+        viewModelScope.launch {
+            if (folders.isNotEmpty()) {
+                for (folder in folders) {
+                    val share = currentShares[folder.shareId] ?: continue
+                    SmbLibraryScraper.scrapeIndexedFolder(
+                        context = getApplication(),
+                        share = share,
+                        folder = folder,
+                        db = smbDb,
+                        onProgress = { prog -> _uiState.update { it.copy(scrapeProgress = prog) } }
+                    )
+                }
+                _uiState.update { it.copy(indexedFolders = smbDb.getIndexedFolders()) }
+            } else {
+                SmbLibraryScraper.backfillMissingMetadata(
+                    db = smbDb,
+                    onProgress = { prog -> _uiState.update { it.copy(scrapeProgress = prog) } }
+                )
+            }
+            refreshLibrary()
+        }
+    }
+
+    fun refreshLibrary() {
+        val snapshot = _uiState.value
+        val mode = snapshot.sourceMode ?: return
+        val activeSession = snapshot.session
+        val shares = snapshot.smbShares
+        val wantsJellyfin = (mode == AppSourceMode.JELLYFIN || mode == AppSourceMode.BOTH) && activeSession != null
+        val wantsSmb = mode == AppSourceMode.SMB || mode == AppSourceMode.BOTH
+
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    loading = state.libraryItems.isEmpty() && wantsJellyfin,
+                    loadError = null
+                )
+            }
+
+            val combinedResume = mutableListOf<UnifiedMediaItem>()
+            val combinedNextUp = mutableListOf<UnifiedMediaItem>()
+            val combinedLibrary = mutableListOf<UnifiedMediaItem>()
+            val combinedCollections = mutableListOf<UnifiedMediaItem>()
+            var errorText: String? = null
+
+            if (wantsSmb) {
+                val smbProjection = withContext(Dispatchers.IO) {
+                    val records = smbDb.getAllMediaItems()
+                    UnifiedMediaMapper.buildSmbLibrary(records, shares.associateBy { it.id })
+                }
+                combinedResume.addAll(smbProjection.resumeItems)
+                combinedNextUp.addAll(smbProjection.nextUpItems)
+                combinedLibrary.addAll(smbProjection.libraryItems)
+            }
+
+            if (wantsJellyfin && activeSession != null) {
+                runCatching {
+                    val service = JellyfinClient.createService(activeSession.serverUrl)
+                    val auth = JellyfinClient.authHeader(activeSession.deviceId, activeSession.accessToken)
+                    val jfResume = service.getResumeItems(auth, activeSession.userId).items
+                        .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                    val jfNextUp = runCatching {
+                        service.getNextUpItems(auth, activeSession.userId).items
+                            .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                    }.getOrDefault(emptyList())
+                    val jfLibrary = service.getLibraryItems(auth, activeSession.userId).items
+                        .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                    val jfCollections = runCatching {
+                        service.getCollections(auth, activeSession.userId).items
+                            .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                    }.getOrDefault(emptyList())
+
+                    combinedResume.addAll(0, jfResume)
+                    combinedNextUp.addAll(0, jfNextUp)
+                    combinedLibrary.addAll(0, jfLibrary)
+                    combinedCollections.addAll(jfCollections)
+                }.onFailure { err ->
+                    if (!wantsSmb || combinedLibrary.isEmpty()) {
+                        errorText = err.message ?: "Could not reach ${activeSession.serverName}"
+                    }
+                }
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    resumeItems = combinedResume,
+                    nextUpItems = combinedNextUp,
+                    libraryItems = combinedLibrary,
+                    collections = combinedCollections,
+                    loading = false,
+                    loadError = errorText
+                )
+            }
+        }
+    }
+
+    fun selectTab(tab: NavTab) {
+        _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    fun setSourceFilter(filter: SourceFilter) {
+        _uiState.update { it.copy(sourceFilter = filter) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun selectItem(item: UnifiedMediaItem?) {
+        _uiState.update { it.copy(selectedItem = item) }
+        if (item == null) {
+            refreshLibrary()
+        }
+    }
+
+    fun selectCollection(collection: UnifiedMediaItem?) {
+        _uiState.update { it.copy(selectedCollection = collection) }
+    }
+
+    fun setShowDownloads(show: Boolean) {
+        _uiState.update { it.copy(showDownloadsScreen = show) }
+    }
+
+    fun startPlayback(target: UnifiedMediaItem, explicitNext: UnifiedMediaItem? = null) {
+        val activeSession = _uiState.value.session
+        val shares = _uiState.value.smbShares
+        viewModelScope.launch {
+            runCatching {
+                if (target.origin == MediaOrigin.OFFLINE || !target.localFilePath.isNullOrBlank()) {
+                    _uiState.update { it.copy(activePlayback = ActivePlayback(target, explicitNext)) }
+                    return@runCatching
+                }
+
+                val localCopy = if (target.type != "Series") {
+                    OfflineDownloadManager.getCompletedDownload(target.id)
+                } else null
+
+                if (target.origin == MediaOrigin.SMB) {
+                    if (target.type == "Series") {
+                        val eps = target.smbEpisodes
+                        val firstToPlay = eps.firstOrNull { !it.isPlayed } ?: eps.firstOrNull()
+                        if (firstToPlay != null) {
+                            val idx = eps.indexOfFirst { it.id == firstToPlay.id }
+                            val nextEp = if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
+                            val epOffline = OfflineDownloadManager.getCompletedDownload(firstToPlay.id)
+                            val playable = if (epOffline != null) {
+                                firstToPlay.copy(
+                                    origin = MediaOrigin.OFFLINE,
+                                    localFilePath = epOffline.localVideoPath,
+                                    localSubtitlePath = epOffline.localSubtitlePath
+                                )
+                            } else firstToPlay
+                            _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp)) }
+                        }
+                    } else {
+                        val nextEp = explicitNext ?: findNextSmbEpisode(target, smbDb, shares)
+                        val playable = if (localCopy != null) {
+                            target.copy(
+                                origin = MediaOrigin.OFFLINE,
+                                localFilePath = localCopy.localVideoPath,
+                                localSubtitlePath = localCopy.localSubtitlePath
+                            )
+                        } else target
+                        _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp)) }
+                    }
+                } else {
+                    if (localCopy != null) {
+                        val nextEp = explicitNext ?: if (activeSession != null && target.jellyfinItem != null) {
+                            findNextJellyfinEpisode(activeSession, target.jellyfinItem)
+                        } else null
+                        _uiState.update {
+                            it.copy(
+                                activePlayback = ActivePlayback(
+                                    target.copy(
+                                        origin = MediaOrigin.OFFLINE,
+                                        localFilePath = localCopy.localVideoPath,
+                                        localSubtitlePath = localCopy.localSubtitlePath
+                                    ),
+                                    nextEp
+                                )
+                            )
+                        }
+                        return@runCatching
+                    }
+                    val sess = activeSession ?: return@runCatching
+                    val jf = target.jellyfinItem ?: return@runCatching
+                    if (jf.type == "Series") {
+                        val service = JellyfinClient.createService(sess.serverUrl)
+                        val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
+                        val allEps = service.getSeriesEpisodes(auth, jf.id, sess.userId).items
+                        val regularEps = allEps.filter { (it.seasonNumber ?: 1) > 0 }
+                        val pool = regularEps.ifEmpty { allEps }
+                        val firstToPlay = pool.firstOrNull { it.userData?.played != true } ?: pool.firstOrNull()
+                        if (firstToPlay != null) {
+                            val idx = pool.indexOfFirst { it.id == firstToPlay.id }
+                            val nextEp = if (idx >= 0 && idx + 1 < pool.size) {
+                                UnifiedMediaMapper.fromJellyfin(sess, pool[idx + 1])
+                            } else null
+                            val mappedFirst = UnifiedMediaMapper.fromJellyfin(sess, firstToPlay)
+                            val epOffline = OfflineDownloadManager.getCompletedDownload(mappedFirst.id)
+                            val playable = if (epOffline != null) {
+                                mappedFirst.copy(
+                                    origin = MediaOrigin.OFFLINE,
+                                    localFilePath = epOffline.localVideoPath,
+                                    localSubtitlePath = epOffline.localSubtitlePath
+                                )
+                            } else mappedFirst
+                            _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp)) }
+                        }
+                    } else {
+                        val nextEp = explicitNext ?: findNextJellyfinEpisode(sess, jf)
+                        _uiState.update { it.copy(activePlayback = ActivePlayback(target, nextEp)) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun playNextEpisode(nextEp: UnifiedMediaItem) {
+        val activeSession = _uiState.value.session
+        val shares = _uiState.value.smbShares
+        viewModelScope.launch {
+            val following = if (nextEp.origin == MediaOrigin.SMB) {
+                findNextSmbEpisode(nextEp, smbDb, shares)
+            } else if (activeSession != null && nextEp.jellyfinItem != null) {
+                findNextJellyfinEpisode(activeSession, nextEp.jellyfinItem)
+            } else null
+            val offlineNext = OfflineDownloadManager.getCompletedDownload(nextEp.id)
+            val playableNext = if (offlineNext != null) {
+                nextEp.copy(
+                    origin = MediaOrigin.OFFLINE,
+                    localFilePath = offlineNext.localVideoPath,
+                    localSubtitlePath = offlineNext.localSubtitlePath
+                )
+            } else nextEp
+            _uiState.update { it.copy(activePlayback = ActivePlayback(item = playableNext, nextEpisode = following)) }
+        }
+    }
+
+    fun exitPlayback() {
+        _uiState.update { it.copy(activePlayback = null) }
+        refreshLibrary()
+    }
+
+    fun onSmbMetadataUpdated(currentDetailItem: UnifiedMediaItem) {
+        refreshLibrary()
+        if (currentDetailItem.origin == MediaOrigin.SMB) {
+            val shares = _uiState.value.smbShares
+            viewModelScope.launch(Dispatchers.IO) {
+                val records = smbDb.getAllMediaItems()
+                val proj = UnifiedMediaMapper.buildSmbLibrary(records, shares.associateBy { it.id })
+                val refreshed = proj.libraryItems.firstOrNull {
+                    it.id == currentDetailItem.id ||
+                        (currentDetailItem.smbSeriesKey != null && it.matchesSmbSeriesOrPath(currentDetailItem))
+                }
+                if (refreshed != null) {
+                    _uiState.update { state ->
+                        if (state.selectedItem?.id == currentDetailItem.id) {
+                            state.copy(selectedItem = refreshed)
+                        } else state
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncTvWatchNext(isTv: Boolean) {
+        if (!isTv) return
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            TvWatchNextManager.syncWatchNext(getApplication(), state.resumeItems, state.nextUpItems)
+        }
+    }
+
+    fun resolveDeepLink(targetId: String, onConsumed: () -> Unit) {
+        val state = _uiState.value
+        if (state.sourceMode == null) return
+
+        val directMatch = state.resumeItems.firstOrNull { it.id == targetId }
+            ?: state.nextUpItems.firstOrNull { it.id == targetId }
+            ?: state.libraryItems.firstOrNull { it.id == targetId }
+            ?: state.libraryItems.asSequence().flatMap { it.smbEpisodes.asSequence() }.firstOrNull { it.id == targetId }
+
+        if (directMatch != null) {
+            onConsumed()
+            startPlayback(directMatch)
+            return
+        }
+
+        if (!state.loading) {
+            viewModelScope.launch {
+                val smbRecord = withContext(Dispatchers.IO) { smbDb.getMediaById(targetId) }
+                if (smbRecord != null) {
+                    val share = state.smbShares.firstOrNull { it.id == smbRecord.shareId }
+                    if (share != null) {
+                        onConsumed()
+                        startPlayback(UnifiedMediaMapper.fromSmbRecord(smbRecord, share))
+                        return@launch
+                    }
+                }
+                val sess = state.session
+                if (sess != null && targetId.startsWith("jf:")) {
+                    val jfId = targetId.removePrefix("jf:")
+                    val fetched = runCatching {
+                        val service = JellyfinClient.createService(sess.serverUrl)
+                        val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
+                        val full = service.getItemDetail(auth, sess.userId, jfId)
+                        UnifiedMediaMapper.fromJellyfin(sess, full)
+                    }.getOrNull()
+                    if (fetched != null) {
+                        onConsumed()
+                        startPlayback(fetched)
+                        return@launch
+                    }
+                }
+                if (state.libraryItems.isNotEmpty() || state.loadError != null) {
+                    onConsumed()
+                }
+            }
+        }
+    }
+
+    fun checkForUpdateManually(onFoundOpenDialog: () -> Unit = {}) {
+        val current = _uiState.value
+        if (current.checkingUpdate) return
+        if (current.availableUpdate != null) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+            onFoundOpenDialog()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(checkingUpdate = true, updateStatusNote = null) }
+            val found = AppUpdater.checkForUpdate()
+            if (found != null) {
+                _uiState.update {
+                    it.copy(
+                        checkingUpdate = false,
+                        availableUpdate = found,
+                        showUpdateDialog = true
+                    )
+                }
+                onFoundOpenDialog()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        checkingUpdate = false,
+                        updateStatusNote = "ReelFin v${BuildConfig.VERSION_NAME} is up to date."
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { state ->
+            if (!state.updateProgress.isDownloading) state.copy(showUpdateDialog = false) else state
+        }
+    }
+
+    fun downloadOrInstallUpdate(context: Context) {
+        val state = _uiState.value
+        val rel = state.availableUpdate ?: return
+        if (state.installLaunchStatus == InstallLaunchStatus.SIGNATURE_MISMATCH) {
+            AppUpdater.openReleasePage(context, rel)
+            return
+        }
+        val readyFile = state.updateProgress.downloadedFile
+        if (readyFile != null && readyFile.exists()) {
+            val status = AppUpdater.launchApkInstaller(context, readyFile)
+            if (status == InstallLaunchStatus.INVALID_APK) {
+                runCatching { readyFile.delete() }
+                _uiState.update {
+                    it.copy(
+                        installLaunchStatus = status,
+                        updateProgress = UpdateDownloadProgress()
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(installLaunchStatus = status) }
+            }
+        } else {
+            _uiState.update { it.copy(installLaunchStatus = null) }
+            viewModelScope.launch {
+                val file = AppUpdater.downloadApk(context, rel) { prog ->
+                    _uiState.update { it.copy(updateProgress = prog) }
+                }
+                if (file != null) {
+                    val status = AppUpdater.launchApkInstaller(context, file)
+                    if (status == InstallLaunchStatus.INVALID_APK) {
+                        runCatching { file.delete() }
+                        _uiState.update {
+                            it.copy(
+                                installLaunchStatus = status,
+                                updateProgress = UpdateDownloadProgress()
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(installLaunchStatus = status) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun bypassSignatureAndInstall(context: Context) {
+        val file = _uiState.value.updateProgress.downloadedFile ?: return
+        if (!file.exists()) return
+        val status = AppUpdater.launchApkInstaller(
+            context = context,
+            apkFile = file,
+            bypassSignatureCheck = true
+        )
+        _uiState.update { it.copy(installLaunchStatus = status) }
+    }
+
+    private fun UnifiedMediaItem.matchesSmbSeriesOrPath(other: UnifiedMediaItem): Boolean {
+        return (smbRelativePath != null && smbRelativePath == other.smbRelativePath) ||
+            (smbSeriesKey != null && other.smbEpisodes.any { ep -> smbEpisodes.any { it.id == ep.id } })
+    }
+
+    private suspend fun findNextJellyfinEpisode(session: ServerSession, episode: JellyfinItem): UnifiedMediaItem? {
+        val seriesId = episode.seriesId ?: return null
+        return runCatching {
+            val service = JellyfinClient.createService(session.serverUrl)
+            val eps = service.getSeriesEpisodes(
+                JellyfinClient.authHeader(session.deviceId, session.accessToken),
+                seriesId,
+                session.userId,
+                episode.seasonId
+            ).items
+            val idx = eps.indexOfFirst { it.id == episode.id }
+            if (idx >= 0 && idx + 1 < eps.size) {
+                UnifiedMediaMapper.fromJellyfin(session, eps[idx + 1])
+            } else null
+        }.getOrNull()
+    }
+
+    private suspend fun findNextSmbEpisode(
+        episode: UnifiedMediaItem,
+        smbDb: SmbCatalogDatabase,
+        shares: List<SmbShareConfig>
+    ): UnifiedMediaItem? {
+        val key = episode.smbSeriesKey ?: return null
+        return withContext(Dispatchers.IO) {
+            val sharesById = shares.associateBy { it.id }
+            val sorted = smbDb.getAllMediaItems()
+                .filter { it.seriesKey == key }
+                .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.fileName }))
+            val idx = sorted.indexOfFirst { it.id == episode.id }
+            if (idx >= 0 && idx + 1 < sorted.size) {
+                val next = sorted[idx + 1]
+                UnifiedMediaMapper.fromSmbRecord(next, sharesById[next.shareId])
+            } else null
+        }
+    }
+}

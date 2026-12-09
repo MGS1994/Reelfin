@@ -573,6 +573,15 @@ class SmbCatalogDatabase(context: Context) :
         private const val DB_NAME = "reelfin_smb_catalog.db"
         private const val DB_VERSION = 4
 
+        @Volatile
+        private var instance: SmbCatalogDatabase? = null
+
+        fun getInstance(context: Context): SmbCatalogDatabase {
+            return instance ?: synchronized(this) {
+                instance ?: SmbCatalogDatabase(context.applicationContext).also { instance = it }
+            }
+        }
+
         fun makeItemId(shareId: String, relativePath: String): String =
             "smb:$shareId:${SmbClientManager.sanitizeRelativePath(relativePath)}"
     }
