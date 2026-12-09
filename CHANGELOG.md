@@ -2,6 +2,11 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.13.0 (2026-12-09)
+
+- test(player): update chapter name in SegmentResolverTest (`ca61484`)
+- feat(android): add Android unit tests and improve client networking (`1e0126d`)
+
 ## v0.12.0 (2026-12-09)
 
 - feat(player): upgrade media3 data source to use okhttp and improve stream handling (`b4a2463`)
