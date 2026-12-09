@@ -1,9 +1,9 @@
 package com.reelfin.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -43,13 +42,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -69,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -107,89 +104,112 @@ import com.reelfin.android.smb.SmbScrapeProgress
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
-import com.reelfin.android.ui.theme.CinemaAmber
+import com.reelfin.android.ui.theme.ElectricCyan
+import com.reelfin.android.ui.theme.ExpressiveIndigo
+import com.reelfin.android.ui.theme.ExpressiveIndigoContainer
+import com.reelfin.android.ui.theme.ExpressiveIndigoGlow
+import com.reelfin.android.ui.theme.FocusHaloWhite
 import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * First-launch 3-option mode picker: Jellyfin, SMB (Nova-style), or Both.
+ * Uses the Expressive split-pane TV wizard with explicit Up/Down focus routing and live contextual tips.
  */
 @Composable
 fun SourceModeOnboardingScreen(
     onSelectMode: (AppSourceMode) -> Unit
 ) {
     val isTv = LocalIsTv.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF141722), ObsidianBg, ObsidianBg)
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .widthIn(max = if (isTv) 580.dp else 640.dp)
-                .padding(horizontal = 24.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CinemaAmber.copy(alpha = 0.14f))
-                    .border(1.dp, CinemaAmber.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(30.dp))
-            }
+    var focusedMode by remember { mutableStateOf(AppSourceMode.JELLYFIN) }
 
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "Welcome to ReelFin",
-                style = MaterialTheme.typography.headlineLarge,
-                color = TextPrimary
-            )
-            Text(
-                text = "Choose how you want to stream your media. You can change or add sources anytime in settings.",
-                color = TextSecondary,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(top = 6.dp, bottom = 28.dp)
-            )
+    val jfFocus = remember { FocusRequester() }
+    val smbFocus = remember { FocusRequester() }
+    val bothFocus = remember { FocusRequester() }
 
-            SourceOptionCard(
-                icon = Icons.Default.Dns,
-                title = "Jellyfin Server",
-                subtitle = "Stream from your self-hosted Jellyfin server with Quick Connect and watch sync.",
-                accent = false,
-                onClick = { onSelectMode(AppSourceMode.JELLYFIN) }
-            )
-            Spacer(Modifier.height(12.dp))
-            SourceOptionCard(
-                icon = Icons.Default.Storage,
-                title = "SMB Network Shares",
-                subtitle = "Browse NAS or PC folders and auto-scrape Movies & TV posters like Nova Video Player.",
-                accent = false,
-                onClick = { onSelectMode(AppSourceMode.SMB) }
-            )
-            Spacer(Modifier.height(12.dp))
-            SourceOptionCard(
-                icon = Icons.Default.Layers,
-                title = "Both (Jellyfin + SMB)",
-                subtitle = "Unify your Jellyfin libraries and local SMB shares in one all-codec cinema player.",
-                accent = true,
-                onClick = { onSelectMode(AppSourceMode.BOTH) }
-            )
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(80)
+            runCatching { jfFocus.requestFocus() }
         }
+    }
+
+    val (tipTitle, tipBody) = when (focusedMode) {
+        AppSourceMode.JELLYFIN ->
+            "JELLYFIN MEDIA SERVER" to "Pair effortlessly with Quick Connect from your phone, enjoy server watch-status sync, and Direct Play."
+        AppSourceMode.SMB ->
+            "SMB LOCAL NETWORK SHARES" to "Auto-discover Windows PCs and NAS drives on Wi-Fi with automatic movie & TV poster scraping."
+        AppSourceMode.BOTH ->
+            "UNIFIED CINEMA LIBRARY" to "Combine your Jellyfin libraries and local SMB shares into one seamless all-codec cinema player."
+    }
+
+    OnboardingWizardShell(
+        currentStep = 1,
+        title = "Welcome to ReelFin",
+        subtitle = "Choose how you want to stream your media. You can change or add sources anytime in settings.",
+        tipTitle = tipTitle,
+        tipBody = tipBody
+    ) {
+        Text(
+            text = "SELECT YOUR MEDIA SOURCE",
+            color = TextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        SourceOptionCard(
+            icon = Icons.Default.Dns,
+            title = "Jellyfin Server",
+            subtitle = "Stream from your self-hosted Jellyfin server with Quick Connect and watch sync.",
+            recommended = false,
+            modifier = Modifier
+                .focusRequester(jfFocus)
+                .focusProperties {
+                    down = smbFocus
+                },
+            onFocused = { focusedMode = AppSourceMode.JELLYFIN },
+            onClick = { onSelectMode(AppSourceMode.JELLYFIN) }
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        SourceOptionCard(
+            icon = Icons.Default.Storage,
+            title = "SMB Network Shares",
+            subtitle = "Browse NAS or PC folders and auto-scrape Movies & TV posters like Nova Video Player.",
+            recommended = false,
+            modifier = Modifier
+                .focusRequester(smbFocus)
+                .focusProperties {
+                    up = jfFocus
+                    down = bothFocus
+                },
+            onFocused = { focusedMode = AppSourceMode.SMB },
+            onClick = { onSelectMode(AppSourceMode.SMB) }
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        SourceOptionCard(
+            icon = Icons.Default.Layers,
+            title = "Both (Jellyfin + SMB)",
+            subtitle = "Unify your Jellyfin libraries and local SMB shares in one all-codec cinema player.",
+            recommended = true,
+            modifier = Modifier
+                .focusRequester(bothFocus)
+                .focusProperties {
+                    up = smbFocus
+                },
+            onFocused = { focusedMode = AppSourceMode.BOTH },
+            onClick = { onSelectMode(AppSourceMode.BOTH) }
+        )
     }
 }
 
@@ -198,22 +218,26 @@ private fun SourceOptionCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    accent: Boolean,
+    recommended: Boolean,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
     Surface(
-        color = if (accent) CinemaAmber.copy(alpha = 0.12f) else CarbonSurface,
-        shape = RoundedCornerShape(18.dp),
+        color = if (recommended) ExpressiveIndigoGlow.copy(alpha = 0.88f) else CarbonElevated.copy(alpha = 0.72f),
+        shape = cardShape,
         border = BorderStroke(
             width = 1.dp,
-            color = if (accent) CinemaAmber.copy(alpha = 0.5f) else HairlineBorder
+            color = if (recommended) ExpressiveIndigo.copy(alpha = 0.65f) else HairlineBorder
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .bouncyClickable(
                 scaleDown = 0.97f,
-                focusShape = RoundedCornerShape(18.dp),
-                focusScale = 1.025f,
+                focusShape = cardShape,
+                focusScale = 1.03f,
+                onFocused = onFocused,
                 onClick = onClick
             )
     ) {
@@ -223,27 +247,54 @@ private fun SourceOptionCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(if (accent) CinemaAmber else CarbonElevated),
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (recommended) {
+                            Brush.linearGradient(colors = listOf(ExpressiveIndigo, ElectricCyan))
+                        } else {
+                            Brush.linearGradient(colors = listOf(ExpressiveIndigoContainer, ExpressiveIndigoContainer))
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (accent) ObsidianBg else CinemaAmber,
-                    modifier = Modifier.size(22.dp)
+                    tint = if (recommended) ObsidianBg else ElectricCyan,
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (recommended) {
+                        Surface(
+                            color = ExpressiveIndigoContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "ALL-IN-ONE",
+                                color = ElectricCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = subtitle,
                     color = TextSecondary,
@@ -251,13 +302,20 @@ private fun SourceOptionCard(
                     lineHeight = 17.sp
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = ElectricCyan.copy(alpha = 0.8f),
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }
 
 /**
  * Full Nova-style SMB Network Discovery, Share Manager, Folder Browser, and Folder Indexer.
- * Used both in the initial SMB setup flow and as the live "Folders" tab in the main app.
+ * Used both in the initial SMB setup wizard and as the live "Folders" tab in the main app.
  */
 @Composable
 fun SmbFoldersAndManagerScreen(
@@ -292,6 +350,54 @@ fun SmbFoldersAndManagerScreen(
     var prefillHost by remember { mutableStateOf("") }
     var indexTargetPath by remember { mutableStateOf<String?>(null) }
 
+    var setupTipTitle by remember { mutableStateOf("AUTO-DISCOVER YOUR NAS OR PC") }
+    var setupTipBody by remember {
+        mutableStateOf("Run a quick Wi-Fi scan to detect Samba shares on your network, or enter your host IP manually.")
+    }
+
+    val backFocus = remember { FocusRequester() }
+    val scanFocus = remember { FocusRequester() }
+    val addManualFocus = remember { FocusRequester() }
+    val finishFocus = remember { FocusRequester() }
+
+    fun triggerLanScan() {
+        if (scanningLan) return
+        scanningLan = true
+        discoveredHosts = emptyList()
+        scope.launch {
+            val found = SmbNetworkScanner.scanLanForSmbHosts(context) { host ->
+                scope.launch {
+                    if (discoveredHosts.none { it.ip == host.ip }) {
+                        discoveredHosts = discoveredHosts + host
+                    }
+                }
+            }
+            discoveredHosts = found
+            scanningLan = false
+        }
+    }
+
+    // Back key navigates up folders when browsing an SMB share, or returns to source picker during setup
+    BackHandler(enabled = activeShare != null || (isSetupFlow && onOpenSettings != null)) {
+        if (activeShare != null) {
+            if (currentPath.isBlank()) {
+                activeShare = null
+            } else {
+                currentPath = SmbClientManager.parentPath(currentPath)
+            }
+        } else {
+            onOpenSettings?.invoke()
+        }
+    }
+
+    // Place initial TV focus squarely on Scan LAN button during setup wizard
+    LaunchedEffect(isTv, isSetupFlow, activeShare) {
+        if (isTv && isSetupFlow && activeShare == null) {
+            delay(80)
+            runCatching { scanFocus.requestFocus() }
+        }
+    }
+
     // Load directory entries whenever user enters a share or subfolder
     LaunchedEffect(activeShare?.id, currentPath) {
         val sh = activeShare ?: return@LaunchedEffect
@@ -308,423 +414,255 @@ fun SmbFoldersAndManagerScreen(
         loadingDir = false
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianBg)
-            .statusBarsPadding()
-    ) {
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPad, vertical = if (isTv) 18.dp else 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    if (isSetupFlow && activeShare == null) {
+        // Redesigned Split-Pane Expressive SMB Onboarding Wizard
+        OnboardingWizardShell(
+            currentStep = 2,
+            title = "Connect SMB Shares",
+            subtitle = "Link a NAS or PC folder on your Wi-Fi to browse and auto-scrape Movies & TV posters.",
+            tipTitle = setupTipTitle,
+            tipBody = setupTipBody,
+            onBack = onOpenSettings,
+            backLabel = "Sources",
+            backFocusRequester = backFocus,
+            backDownFocusRequester = scanFocus,
+            backRightFocusRequester = scanFocus
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                if (activeShare != null) {
-                    GlassIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Up folder",
-                        onClick = {
-                            if (currentPath.isBlank()) {
-                                activeShare = null
-                            } else {
-                                currentPath = SmbClientManager.parentPath(currentPath)
-                            }
-                        }
-                    )
-                    Spacer(Modifier.width(12.dp))
-                }
-                Column {
-                    Text(
-                        text = activeShare?.displayName ?: if (isSetupFlow) "Connect SMB Shares" else "SMB Folders",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (activeShare != null) {
-                        Text(
-                            text = "/${activeShare!!.shareName}" + if (currentPath.isNotBlank()) "/${currentPath.replace('\\', '/')}" else "",
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            Text(
+                text = "DISCOVER OR ADD A SHARE",
+                color = TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (activeShare == null) {
-                    GlassIconButton(
+            if (isTv) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExpressiveFocusButton(
+                        text = if (scanningLan) "Scanning Wi-Fi..." else "Scan Local Network",
+                        icon = Icons.Default.WifiFind,
+                        enabled = !scanningLan,
+                        primary = true,
+                        onFocused = {
+                            setupTipTitle = "SCAN LOCAL NETWORK"
+                            setupTipBody = "Press OK to find Windows PCs, NAS boxes, and routers broadcasting SMB shares on your LAN."
+                        },
+                        onClick = ::triggerLanScan,
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(scanFocus)
+                            .focusProperties {
+                                up = backFocus
+                                left = backFocus
+                                right = addManualFocus
+                                if (discoveredHosts.isEmpty() && shares.isEmpty() && onFinishSetup != null) {
+                                    down = finishFocus
+                                }
+                            }
+                    )
+                    ExpressiveFocusButton(
+                        text = "Add Share Manually",
                         icon = Icons.Default.Add,
-                        contentDescription = "Add SMB Share",
-                        tint = CinemaAmber,
+                        primary = false,
+                        onFocused = {
+                            setupTipTitle = "MANUAL SMB SETUP"
+                            setupTipBody = "Enter your server IP address, share name, and optional credentials directly."
+                        },
                         onClick = {
                             prefillHost = ""
                             showAddShareDialog = true
-                        }
-                    )
-                } else {
-                    GlassIconButton(
-                        icon = Icons.Default.Refresh,
-                        contentDescription = "Refresh folder",
-                        onClick = {
-                            val sh = activeShare ?: return@GlassIconButton
-                            scope.launch {
-                                loadingDir = true
-                                dirError = null
-                                runCatching { SmbClientManager.listDirectory(sh, currentPath) }
-                                    .onSuccess { dirEntries = it }
-                                    .onFailure { dirError = it.message }
-                                loadingDir = false
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(addManualFocus)
+                            .focusProperties {
+                                up = backFocus
+                                left = scanFocus
+                                if (discoveredHosts.isEmpty() && shares.isEmpty() && onFinishSetup != null) {
+                                    down = finishFocus
+                                }
                             }
-                        }
                     )
-                }
-            }
-        }
-
-        // Live Scraping Status Strip
-        if (scrapeProgress.isRunning) {
-            Surface(
-                color = CinemaAmber.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    CircularProgressIndicator(
-                        color = CinemaAmber,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Scraping ${scrapeProgress.scannedCount}/${scrapeProgress.totalCount} · ${scrapeProgress.currentLabel}",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        if (activeShare != null) {
-            // Inside a mounted SMB Share — Nova-style Folder & Video Browser
-            val sh = activeShare!!
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { indexTargetPath = currentPath },
-                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Index & Scrape This Folder", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            }
-
-            if (loadingDir) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = CinemaAmber)
-                }
-            } else if (dirError != null) {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(dirError!!, color = Color(0xFFFCA5A5), fontSize = 13.sp)
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = horizontalPad,
-                        end = horizontalPad,
-                        top = 8.dp,
-                        bottom = if (isTv) 36.dp else 112.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val visibleEntries = dirEntries.filter { it.isDirectory || it.isVideo }
-                    if (visibleEntries.isEmpty()) {
-                        item {
-                            Text(
-                                text = "No folders or video files found here.",
-                                color = TextSecondary,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(vertical = 24.dp)
-                            )
-                        }
-                    }
-                    items(visibleEntries, key = { it.relativePath }) { entry ->
-                        val record = if (entry.isVideo) {
-                            remember(entry.relativePath) {
-                                smbDb.getMediaById(SmbCatalogDatabase.makeItemId(sh.id, entry.relativePath))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ExpressiveFocusButton(
+                        text = if (scanningLan) "Scanning Wi-Fi..." else "Scan Local Network",
+                        icon = Icons.Default.WifiFind,
+                        enabled = !scanningLan,
+                        primary = true,
+                        onClick = ::triggerLanScan,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(scanFocus)
+                            .focusProperties {
+                                up = backFocus
+                                down = addManualFocus
                             }
-                        } else null
+                    )
+                    ExpressiveFocusButton(
+                        text = "Add Share Manually",
+                        icon = Icons.Default.Add,
+                        primary = false,
+                        onClick = {
+                            prefillHost = ""
+                            showAddShareDialog = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(addManualFocus)
+                            .focusProperties {
+                                up = scanFocus
+                                if (discoveredHosts.isEmpty() && shares.isEmpty() && onFinishSetup != null) {
+                                    down = finishFocus
+                                }
+                            }
+                    )
+                }
+            }
 
+            if (scrapeProgress.isRunning) {
+                Spacer(Modifier.height(14.dp))
+                ScrapingStatusBanner(scrapeProgress)
+            }
+
+            if (discoveredHosts.isNotEmpty()) {
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = "DISCOVERED DEVICES (${discoveredHosts.size})",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    discoveredHosts.forEach { host ->
+                        val rowShape = RoundedCornerShape(14.dp)
                         Surface(
-                            color = CarbonSurface,
-                            shape = RoundedCornerShape(14.dp),
+                            color = CarbonElevated,
+                            shape = rowShape,
                             border = BorderStroke(1.dp, HairlineBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .bouncyClickable(scaleDown = 0.98f) {
-                                    if (entry.isDirectory) {
-                                        currentPath = entry.relativePath
-                                    } else {
-                                        val playable = UnifiedMediaMapper.fromRawSmbVideo(
-                                            share = sh,
-                                            relativePath = entry.relativePath,
-                                            fileName = entry.name,
-                                            existingRecord = record
-                                        )
-                                        onPlayRawVideo(playable)
+                                .bouncyClickable(
+                                    scaleDown = 0.97f,
+                                    focusShape = rowShape,
+                                    focusScale = 1.02f,
+                                    onFocused = {
+                                        setupTipTitle = host.hostname.uppercase()
+                                        setupTipBody = "Press OK to connect to ${host.ip} and choose your media share folder."
                                     }
+                                ) {
+                                    prefillHost = host.ip
+                                    showAddShareDialog = true
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(CarbonElevated),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.Movie,
-                                        contentDescription = null,
-                                        tint = if (entry.isDirectory) CinemaAmber else TextPrimary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = record?.title ?: entry.name,
-                                        color = TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val meta = if (entry.isDirectory) {
-                                        "Folder"
-                                    } else {
-                                        val mb = entry.sizeBytes / (1024L * 1024L)
-                                        val sizeText = if (mb >= 1024) String.format("%.1f GB", mb / 1024f) else "$mb MB"
-                                        listOfNotNull(
-                                            entry.extension.uppercase(),
-                                            sizeText,
-                                            if (record?.watched == true) "Watched" else null
-                                        ).joinToString(" · ")
-                                    }
-                                    Text(text = meta, color = TextSecondary, fontSize = 11.sp)
-                                }
-                                if (entry.isVideo) {
-                                    Icon(
-                                        imageVector = if (record?.watched == true) Icons.Default.Check else Icons.Default.PlayArrow,
-                                        contentDescription = "Play",
-                                        tint = CinemaAmber,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            // Root SMB Manager: Saved Shares + LAN Discovery + Indexed Folders
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(
-                    start = horizontalPad,
-                    end = horizontalPad,
-                    top = 6.dp,
-                    bottom = if (isSetupFlow || isTv) 32.dp else 112.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // LAN Discovery Card
-                item {
-                    Surface(
-                        color = CarbonSurface,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Local Network Discovery", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text(host.hostname, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(host.ip, color = TextSecondary, fontSize = 12.sp)
+                                }
+                                Surface(
+                                    color = ExpressiveIndigoContainer,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
                                     Text(
-                                        text = "Scan Wi-Fi for Windows PCs, NAS boxes, and Samba shares.",
-                                        color = TextSecondary,
-                                        fontSize = 12.sp
+                                        text = "Connect",
+                                        color = ElectricCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        if (!scanningLan) {
-                                            scanningLan = true
-                                            discoveredHosts = emptyList()
-                                            scope.launch {
-                                                val found = SmbNetworkScanner.scanLanForSmbHosts(context) { host ->
-                                                    scope.launch {
-                                                        if (discoveredHosts.none { it.ip == host.ip }) {
-                                                            discoveredHosts = discoveredHosts + host
-                                                        }
-                                                    }
-                                                }
-                                                discoveredHosts = found
-                                                scanningLan = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !scanningLan,
-                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(Icons.Default.WifiFind, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (scanningLan) "Scanning..." else "Scan LAN", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                }
-                            }
-
-                            if (discoveredHosts.isNotEmpty()) {
-                                Spacer(Modifier.height(12.dp))
-                                discoveredHosts.forEach { host ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(CarbonElevated)
-                                            .bouncyClickable(
-                                                scaleDown = 0.97f,
-                                                focusShape = RoundedCornerShape(10.dp),
-                                                focusScale = 1.02f
-                                            ) {
-                                                prefillHost = host.ip
-                                                showAddShareDialog = true
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
-                                            Text(host.hostname, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(host.ip, color = TextSecondary, fontSize = 11.sp)
-                                        }
-                                        Text("Connect", color = CinemaAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                }
                             }
                         }
                     }
                 }
+            }
 
-                // Saved Shares Section
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "CONNECTED SHARES (${shares.size})",
+                color = TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            if (shares.isEmpty()) {
+                Surface(
+                    color = ObsidianBg.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                     ) {
-                        Text("Saved SMB Shares", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                        if (indexedFolders.isNotEmpty()) {
-                            TextButton(onClick = onRescanAll, enabled = !scrapeProgress.isRunning) {
-                                Text("Rescan All", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
+                        Text(
+                            text = "No shares linked yet",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Scan your Wi-Fi above, add a share manually, or skip to open ReelFin right away.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
                     }
                 }
-
-                if (shares.isEmpty()) {
-                    item {
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    shares.forEach { share ->
+                        val cardShape = RoundedCornerShape(16.dp)
                         Surface(
-                            color = CarbonSurface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, HairlineBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("No SMB shares added yet", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Scan your Wi-Fi above or tap Add Share to enter your NAS/PC IP and share name.",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                Button(
-                                    onClick = {
-                                        prefillHost = ""
-                                        showAddShareDialog = true
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Add SMB Share Manually", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    items(shares, key = { it.id }) { share ->
-                        Surface(
-                            color = CarbonSurface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, HairlineBorder),
+                            color = ExpressiveIndigoGlow.copy(alpha = 0.72f),
+                            shape = cardShape,
+                            border = BorderStroke(1.dp, ExpressiveIndigo.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .bouncyClickable(scaleDown = 0.98f) {
+                                .bouncyClickable(
+                                    scaleDown = 0.98f,
+                                    focusShape = cardShape,
+                                    focusScale = 1.02f,
+                                    onFocused = {
+                                        setupTipTitle = share.displayName.uppercase()
+                                        setupTipBody = "Press OK to browse folders inside this share and pick Movies or TV folders to auto-scrape."
+                                    }
+                                ) {
                                     activeShare = share
                                     currentPath = ""
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(40.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(CarbonElevated),
+                                        .background(ExpressiveIndigoContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Storage, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(21.dp))
+                                    Icon(Icons.Default.Storage, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(share.displayName, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(share.displayName, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         text = "smb://${share.host}/${share.shareName}",
                                         color = TextSecondary,
@@ -733,90 +671,480 @@ fun SmbFoldersAndManagerScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(onClick = { onDeleteShare(share) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Remove share", tint = TextMuted, modifier = Modifier.size(19.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Indexed Folders List
-                if (indexedFolders.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Indexed Library Folders",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                    items(indexedFolders, key = { it.id }) { folder ->
-                        val ownerShare = shares.firstOrNull { it.id == folder.shareId }
-                        Surface(
-                            color = CarbonSurface,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, HairlineBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${ownerShare?.displayName ?: "Share"} / ${folder.folderPath.ifBlank { "(Root)" }.replace('\\', '/')}",
-                                        color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Scraper mode: ${folder.mediaKind}",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                IconButton(onClick = { onRemoveIndexedFolder(folder.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Unindex", tint = TextMuted, modifier = Modifier.size(18.dp))
-                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Browse share",
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
                 }
             }
 
-            if (isSetupFlow && onFinishSetup != null) {
-                Row(
+            if (onFinishSetup != null) {
+                Spacer(Modifier.height(22.dp))
+                ExpressiveFocusButton(
+                    text = if (shares.isEmpty()) "Skip to Library" else "Open ReelFin Library",
+                    icon = Icons.Default.PlayArrow,
+                    primary = shares.isNotEmpty(),
+                    onFocused = {
+                        setupTipTitle = if (shares.isEmpty()) "CONTINUE WITHOUT SMB" else "READY TO WATCH"
+                        setupTipBody = if (shares.isEmpty()) {
+                            "You can add SMB shares or connect Jellyfin anytime from the Folders or Sources menu."
+                        } else {
+                            "Enter your ReelFin cinema library with your connected shares ready to browse and stream."
+                        }
+                    },
+                    onClick = onFinishSetup,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (onOpenSettings != null) {
-                        OutlinedButton(
-                            onClick = onOpenSettings,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.height(50.dp)
-                        ) {
-                            Text("Mode", color = TextPrimary)
+                        .focusRequester(finishFocus)
+                        .focusProperties {
+                            left = backFocus
+                            if (discoveredHosts.isEmpty() && shares.isEmpty()) {
+                                up = if (isTv) scanFocus else addManualFocus
+                            }
+                        }
+                )
+            }
+        }
+    } else {
+        // Active SMB Share Folder Browser OR Main-App Folders Tab
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBg)
+                .statusBarsPadding()
+        ) {
+            // Top Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad, vertical = if (isTv) 18.dp else 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    if (activeShare != null) {
+                        GlassIconButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Up folder",
+                            onClick = {
+                                if (currentPath.isBlank()) {
+                                    activeShare = null
+                                } else {
+                                    currentPath = SmbClientManager.parentPath(currentPath)
+                                }
+                            }
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Column {
+                        Text(
+                            text = activeShare?.displayName ?: "SMB Folders",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (activeShare != null) {
+                            Text(
+                                text = "/${activeShare!!.shareName}" + if (currentPath.isNotBlank()) "/${currentPath.replace('\\', '/')}" else "",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    Button(
-                        onClick = onFinishSetup,
-                        colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                    ) {
-                        Text(
-                            text = if (shares.isEmpty()) "Skip to Library" else "Open ReelFin Library",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeShare == null) {
+                        GlassIconButton(
+                            icon = Icons.Default.Add,
+                            contentDescription = "Add SMB Share",
+                            tint = ElectricCyan,
+                            onClick = {
+                                prefillHost = ""
+                                showAddShareDialog = true
+                            }
                         )
+                    } else {
+                        GlassIconButton(
+                            icon = Icons.Default.Refresh,
+                            contentDescription = "Refresh folder",
+                            onClick = {
+                                val sh = activeShare ?: return@GlassIconButton
+                                scope.launch {
+                                    loadingDir = true
+                                    dirError = null
+                                    runCatching { SmbClientManager.listDirectory(sh, currentPath) }
+                                        .onSuccess { dirEntries = it }
+                                        .onFailure { dirError = it.message }
+                                    loadingDir = false
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (scrapeProgress.isRunning) {
+                Box(modifier = Modifier.padding(horizontal = horizontalPad, vertical = 6.dp)) {
+                    ScrapingStatusBanner(scrapeProgress)
+                }
+            }
+
+            if (activeShare != null) {
+                val sh = activeShare!!
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPad, vertical = 6.dp)
+                ) {
+                    ExpressiveFocusButton(
+                        text = "Index & Scrape This Folder",
+                        icon = Icons.Default.Folder,
+                        primary = true,
+                        onClick = { indexTargetPath = currentPath },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (loadingDir) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = ElectricCyan)
+                    }
+                } else if (dirError != null) {
+                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(dirError!!, color = Color(0xFFFCA5A5), fontSize = 13.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = horizontalPad,
+                            end = horizontalPad,
+                            top = 8.dp,
+                            bottom = if (isTv) 36.dp else 112.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val visibleEntries = dirEntries.filter { it.isDirectory || it.isVideo }
+                        if (visibleEntries.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "No folders or video files found here.",
+                                    color = TextSecondary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(vertical = 24.dp)
+                                )
+                            }
+                        }
+                        items(visibleEntries, key = { it.relativePath }) { entry ->
+                            val record = if (entry.isVideo) {
+                                remember(entry.relativePath) {
+                                    smbDb.getMediaById(SmbCatalogDatabase.makeItemId(sh.id, entry.relativePath))
+                                }
+                            } else null
+
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bouncyClickable(
+                                        scaleDown = 0.98f,
+                                        focusShape = RoundedCornerShape(14.dp),
+                                        focusScale = 1.02f
+                                    ) {
+                                        if (entry.isDirectory) {
+                                            currentPath = entry.relativePath
+                                        } else {
+                                            val playable = UnifiedMediaMapper.fromRawSmbVideo(
+                                                share = sh,
+                                                relativePath = entry.relativePath,
+                                                fileName = entry.name,
+                                                existingRecord = record
+                                            )
+                                            onPlayRawVideo(playable)
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(ExpressiveIndigoContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.Movie,
+                                            contentDescription = null,
+                                            tint = if (entry.isDirectory) ElectricCyan else TextPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = record?.title ?: entry.name,
+                                            color = TextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val meta = if (entry.isDirectory) {
+                                            "Folder"
+                                        } else {
+                                            val mb = entry.sizeBytes / (1024L * 1024L)
+                                            val sizeText = if (mb >= 1024) String.format("%.1f GB", mb / 1024f) else "$mb MB"
+                                            listOfNotNull(
+                                                entry.extension.uppercase(),
+                                                sizeText,
+                                                if (record?.watched == true) "Watched" else null
+                                            ).joinToString(" · ")
+                                        }
+                                        Text(text = meta, color = TextSecondary, fontSize = 11.sp)
+                                    }
+                                    if (entry.isVideo) {
+                                        Icon(
+                                            imageVector = if (record?.watched == true) Icons.Default.Check else Icons.Default.PlayArrow,
+                                            contentDescription = "Play",
+                                            tint = ElectricCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Live App "Folders" Tab: LAN Discovery + Saved Shares + Indexed Folders
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(
+                        start = horizontalPad,
+                        end = horizontalPad,
+                        top = 6.dp,
+                        bottom = if (isTv) 32.dp else 112.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Surface(
+                            color = CarbonSurface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Local Network Discovery", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                        Text(
+                                            text = "Scan Wi-Fi for Windows PCs, NAS boxes, and Samba shares.",
+                                            color = TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    ExpressiveFocusButton(
+                                        text = if (scanningLan) "Scanning..." else "Scan LAN",
+                                        icon = Icons.Default.WifiFind,
+                                        enabled = !scanningLan,
+                                        primary = true,
+                                        onClick = ::triggerLanScan
+                                    )
+                                }
+
+                                if (discoveredHosts.isNotEmpty()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    discoveredHosts.forEach { host ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .bouncyClickable(
+                                                    scaleDown = 0.97f,
+                                                    focusShape = RoundedCornerShape(12.dp),
+                                                    focusScale = 1.02f
+                                                ) {
+                                                    prefillHost = host.ip
+                                                    showAddShareDialog = true
+                                                }
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(CarbonElevated)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(host.hostname, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                Text(host.ip, color = TextSecondary, fontSize = 11.sp)
+                                            }
+                                            Text("Connect", color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Saved SMB Shares", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                            if (indexedFolders.isNotEmpty()) {
+                                TextButton(onClick = onRescanAll, enabled = !scrapeProgress.isRunning) {
+                                    Text("Rescan All", color = ElectricCyan, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
+                    if (shares.isEmpty()) {
+                        item {
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("No SMB shares added yet", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Scan your Wi-Fi above or add a share manually with your NAS/PC IP and share name.",
+                                        color = TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    ExpressiveFocusButton(
+                                        text = "Add SMB Share Manually",
+                                        icon = Icons.Default.Add,
+                                        primary = true,
+                                        onClick = {
+                                            prefillHost = ""
+                                            showAddShareDialog = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(shares, key = { it.id }) { share ->
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bouncyClickable(
+                                        scaleDown = 0.98f,
+                                        focusShape = RoundedCornerShape(16.dp),
+                                        focusScale = 1.02f
+                                    ) {
+                                        activeShare = share
+                                        currentPath = ""
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(ExpressiveIndigoContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Storage, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(21.dp))
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(share.displayName, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "smb://${share.host}/${share.shareName}",
+                                            color = TextSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteShare(share) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove share", tint = TextMuted, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (indexedFolders.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Indexed Library Folders",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        items(indexedFolders, key = { it.id }) { folder ->
+                            val ownerShare = shares.firstOrNull { it.id == folder.shareId }
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${ownerShare?.displayName ?: "Share"} / ${folder.folderPath.ifBlank { "(Root)" }.replace('\\', '/')}",
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Scraper mode: ${folder.mediaKind}",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    IconButton(onClick = { onRemoveIndexedFolder(folder.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Unindex", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -842,7 +1170,7 @@ fun SmbFoldersAndManagerScreen(
         AlertDialog(
             onDismissRequest = { indexTargetPath = null },
             containerColor = CarbonSurface,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Index & Scrape Folder", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -858,12 +1186,13 @@ fun SmbFoldersAndManagerScreen(
                     ).forEach { (kind, label) ->
                         Surface(
                             color = CarbonElevated,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .bouncyClickable(
                                     scaleDown = 0.97f,
-                                    focusShape = RoundedCornerShape(12.dp),
+                                    focusShape = RoundedCornerShape(14.dp),
                                     focusScale = 1.02f
                                 ) {
                                     onIndexAndScrapeFolder(activeShare!!, indexTargetPath!!, kind)
@@ -875,7 +1204,7 @@ fun SmbFoldersAndManagerScreen(
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)
                             )
                         }
                     }
@@ -892,11 +1221,41 @@ fun SmbFoldersAndManagerScreen(
 }
 
 @Composable
+private fun ScrapingStatusBanner(scrapeProgress: SmbScrapeProgress) {
+    Surface(
+        color = ExpressiveIndigoContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            CircularProgressIndicator(
+                color = ElectricCyan,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "Scraping ${scrapeProgress.scannedCount}/${scrapeProgress.totalCount} · ${scrapeProgress.currentLabel}",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun AddSmbShareDialog(
     initialHost: String,
     onDismiss: () -> Unit,
     onSaved: (SmbShareConfig) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     var displayName by remember { mutableStateOf("") }
@@ -912,15 +1271,33 @@ private fun AddSmbShareDialog(
     val hostFocus = remember { FocusRequester() }
     val shareNameFocus = remember { FocusRequester() }
     val displayNameFocus = remember { FocusRequester() }
+    val guestRowFocus = remember { FocusRequester() }
     val usernameFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
     val domainFocus = remember { FocusRequester() }
     val connectBtnFocus = remember { FocusRequester() }
+    val cancelBtnFocus = remember { FocusRequester() }
 
-    val canConnect = !testing && host.isNotBlank() && shareName.isNotBlank()
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(80)
+            val target = if (initialHost.isBlank()) hostFocus else shareNameFocus
+            runCatching { target.requestFocus() }
+        }
+    }
 
     fun submitShare() {
-        if (!canConnect) return
+        if (testing) return
+        if (host.isBlank()) {
+            errorMsg = "Enter the NAS or PC IP address / hostname first."
+            runCatching { hostFocus.requestFocus() }
+            return
+        }
+        if (shareName.isBlank()) {
+            errorMsg = "Enter the SMB share folder name (e.g. Media or Movies)."
+            runCatching { shareNameFocus.requestFocus() }
+            return
+        }
         keyboardController?.hide()
         scope.launch {
             testing = true
@@ -944,7 +1321,7 @@ private fun AddSmbShareDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CarbonSurface,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         title = { Text("Add SMB Share", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -955,7 +1332,10 @@ private fun AddSmbShareDialog(
             ) {
                 SmbDialogField(
                     value = host,
-                    onValueChange = { host = it },
+                    onValueChange = {
+                        host = it
+                        errorMsg = null
+                    },
                     placeholder = "Host / IP (e.g. 192.168.1.10)",
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Next,
@@ -964,7 +1344,10 @@ private fun AddSmbShareDialog(
                 )
                 SmbDialogField(
                     value = shareName,
-                    onValueChange = { shareName = it },
+                    onValueChange = {
+                        shareName = it
+                        errorMsg = null
+                    },
                     placeholder = "Share Name (e.g. Media or Movies)",
                     keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Next,
@@ -980,12 +1363,12 @@ private fun AddSmbShareDialog(
                     imeAction = if (isGuest) ImeAction.Done else ImeAction.Next,
                     focusRequester = displayNameFocus,
                     previousFocusRequester = shareNameFocus,
-                    nextFocusRequester = if (isGuest) connectBtnFocus else usernameFocus,
+                    nextFocusRequester = guestRowFocus,
                     hideKeyboardOnAdvance = isGuest,
                     onImeAction = if (isGuest) {
                         {
                             keyboardController?.hide()
-                            if (canConnect) submitShare() else runCatching { connectBtnFocus.requestFocus() }
+                            submitShare()
                         }
                     } else null
                 )
@@ -993,17 +1376,31 @@ private fun AddSmbShareDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { isGuest = !isGuest }
-                        .padding(vertical = 2.dp),
+                        .focusRequester(guestRowFocus)
+                        .focusProperties {
+                            up = displayNameFocus
+                            down = if (isGuest) connectBtnFocus else usernameFocus
+                        }
+                        .bouncyClickable(
+                            scaleDown = 0.98f,
+                            focusShape = RoundedCornerShape(12.dp),
+                            focusScale = 1.02f
+                        ) { isGuest = !isGuest }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CarbonElevated.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Guest / Anonymous Login", color = TextPrimary, fontSize = 13.sp)
+                    Text("Guest / Anonymous Login", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Switch(
                         checked = isGuest,
                         onCheckedChange = { isGuest = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBg, checkedTrackColor = CinemaAmber)
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBg,
+                            checkedTrackColor = ElectricCyan,
+                            uncheckedTrackColor = CarbonSurface
+                        )
                     )
                 }
 
@@ -1015,7 +1412,7 @@ private fun AddSmbShareDialog(
                         keyboardType = KeyboardType.Text,
                         imeAction = ImeAction.Next,
                         focusRequester = usernameFocus,
-                        previousFocusRequester = displayNameFocus,
+                        previousFocusRequester = guestRowFocus,
                         nextFocusRequester = passwordFocus
                     )
                     SmbDialogField(
@@ -1041,7 +1438,7 @@ private fun AddSmbShareDialog(
                         hideKeyboardOnAdvance = true,
                         onImeAction = {
                             keyboardController?.hide()
-                            if (canConnect) submitShare() else runCatching { connectBtnFocus.requestFocus() }
+                            submitShare()
                         }
                     )
                 }
@@ -1052,20 +1449,31 @@ private fun AddSmbShareDialog(
             }
         },
         confirmButton = {
-            Button(
+            ExpressiveFocusButton(
+                text = if (testing) "Testing..." else "Connect",
+                enabled = !testing,
+                primary = true,
                 onClick = ::submitShare,
-                enabled = canConnect,
-                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.focusRequester(connectBtnFocus)
-            ) {
-                Text(if (testing) "Testing..." else "Connect", fontWeight = FontWeight.Bold)
-            }
+                modifier = Modifier
+                    .focusRequester(connectBtnFocus)
+                    .focusProperties {
+                        up = if (isGuest) guestRowFocus else domainFocus
+                        left = cancelBtnFocus
+                    }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
+            ExpressiveFocusButton(
+                text = "Cancel",
+                primary = false,
+                onClick = onDismiss,
+                modifier = Modifier
+                    .focusRequester(cancelBtnFocus)
+                    .focusProperties {
+                        up = if (isGuest) guestRowFocus else domainFocus
+                        right = connectBtnFocus
+                    }
+            )
         }
     )
 }
@@ -1106,7 +1514,7 @@ fun FixMatchDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CarbonSurface,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         title = { Text("Fix Match", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1124,13 +1532,13 @@ fun FixMatchDialog(
                     GlassIconButton(
                         icon = Icons.Default.Search,
                         contentDescription = "Search",
-                        tint = CinemaAmber,
+                        tint = ElectricCyan,
                         onClick = ::runSearch
                     )
                 }
                 if (searching) {
                     Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = CinemaAmber, modifier = Modifier.size(24.dp))
+                        CircularProgressIndicator(color = ElectricCyan, modifier = Modifier.size(24.dp))
                     }
                 } else if (results.isEmpty()) {
                     Text(
@@ -1147,10 +1555,14 @@ fun FixMatchDialog(
                         items(results, key = { "${it.source}:${it.id}" }) { candidate ->
                             Surface(
                                 color = CarbonElevated,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectCandidate(candidate) }
+                                    .bouncyClickable(
+                                        scaleDown = 0.98f,
+                                        focusShape = RoundedCornerShape(14.dp),
+                                        focusScale = 1.02f
+                                    ) { onSelectCandidate(candidate) }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(10.dp),
@@ -1215,6 +1627,7 @@ private fun SmbDialogField(
     hideKeyboardOnAdvance: Boolean = false,
     onImeAction: (() -> Unit)? = null
 ) {
+    val isTv = LocalIsTv.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
@@ -1249,9 +1662,25 @@ private fun SmbDialogField(
         }
     }
 
+    val fieldShape = RoundedCornerShape(14.dp)
+    val borderWidth = when {
+        isFocused && isTv -> 3.dp
+        isFocused -> 2.dp
+        else -> 1.dp
+    }
+    val borderColor = when {
+        isFocused && isTv -> FocusHaloWhite
+        isFocused -> ElectricCyan
+        else -> HairlineBorder
+    }
+
     val fieldModifier = Modifier
         .fillMaxWidth()
         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+        .focusProperties {
+            if (previousFocusRequester != null) up = previousFocusRequester
+            if (nextFocusRequester != null) down = nextFocusRequester
+        }
         .onFocusChanged { isFocused = it.isFocused }
         .onPreviewKeyEvent { keyEvent ->
             if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1265,21 +1694,20 @@ private fun SmbDialogField(
                     true
                 }
                 Key.DirectionDown -> {
-                    if (hideKeyboardOnAdvance) keyboardController?.hide()
-                    if (!focusManager.moveFocus(FocusDirection.Down)) moveToNext()
+                    moveToNext()
                     true
                 }
                 Key.DirectionUp -> {
-                    if (!focusManager.moveFocus(FocusDirection.Up)) moveToPrevious()
+                    moveToPrevious()
                     true
                 }
                 else -> false
             }
         }
         .border(
-            width = if (isFocused) 1.5.dp else 1.dp,
-            color = if (isFocused) CinemaAmber else HairlineBorder,
-            shape = RoundedCornerShape(12.dp)
+            width = borderWidth,
+            color = borderColor,
+            shape = fieldShape
         )
 
     TextField(
@@ -1299,15 +1727,15 @@ private fun SmbDialogField(
             onGo = { triggerAction() },
             onSearch = { triggerAction() }
         ),
-        shape = RoundedCornerShape(12.dp),
+        shape = fieldShape,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = CarbonElevated,
-            unfocusedContainerColor = CarbonElevated,
+            unfocusedContainerColor = ObsidianBg.copy(alpha = 0.72f),
             focusedTextColor = TextPrimary,
             unfocusedTextColor = TextPrimary,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
-            cursorColor = CinemaAmber
+            cursorColor = ElectricCyan
         ),
         modifier = fieldModifier
     )

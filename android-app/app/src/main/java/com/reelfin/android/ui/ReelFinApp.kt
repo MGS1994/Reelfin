@@ -132,8 +132,8 @@ fun ReelFinApp(
             )
 
             is AppRoute.ConnectJellyfin -> {
-                if (state.addingNewAccount) {
-                    BackHandler { vm.cancelAddNewAccount() }
+                BackHandler {
+                    if (state.addingNewAccount) vm.cancelAddNewAccount() else vm.clearSourceMode()
                 }
                 ConnectServerScreen(
                     sessionManager = vm.sessionManager,

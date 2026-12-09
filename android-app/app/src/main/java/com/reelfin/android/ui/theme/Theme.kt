@@ -9,22 +9,38 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val ObsidianBg = Color(0xFF06070A)
-val CarbonSurface = Color(0xFF101218)
-val CarbonElevated = Color(0xFF171A23)
-val GlassSurface = Color(0xEB12141C)
-val HairlineBorder = Color(0x1AFFFFFF)
-val CinemaAmber = Color(0xFFE5A93C)
-val CinemaAmberBright = Color(0xFFF3BF5C)
-val TextPrimary = Color(0xFFF5F6FA)
-val TextSecondary = Color(0xFF969BAD)
-val TextMuted = Color(0xFF666B7E)
+// Modern Android 17 / Material 3 Expressive — Expressive Indigo & Electric Cyan palette
+val ObsidianBg = Color(0xFF080B14)
+val CarbonSurface = Color(0xFF111626)
+val CarbonElevated = Color(0xFF1A2238)
+val GlassSurface = Color(0xEB111628)
+val HairlineBorder = Color(0x299AB0FF)
+
+// Primary Electric Cyan accent (keeps CinemaAmber symbol for app-wide consistency)
+val CinemaAmber = Color(0xFF38E1FF)
+val CinemaAmberBright = Color(0xFF7AF0FF)
+val ElectricCyan = CinemaAmber
+val ElectricCyanBright = CinemaAmberBright
+
+// Secondary Expressive Indigo tones & dedicated high-contrast TV focus halo
+val ExpressiveIndigo = Color(0xFF6C7CFF)
+val ExpressiveIndigoContainer = Color(0xFF212B54)
+val ExpressiveIndigoGlow = Color(0xFF172145)
+val FocusHaloWhite = Color(0xFFFFFFFF)
+
+val TextPrimary = Color(0xFFF4F7FF)
+val TextSecondary = Color(0xFFA2AECB)
+val TextMuted = Color(0xFF6F7B99)
 
 private val ReelFinDarkScheme = darkColorScheme(
-    primary = CinemaAmber,
+    primary = ElectricCyan,
     onPrimary = ObsidianBg,
-    secondary = CinemaAmberBright,
-    onSecondary = ObsidianBg,
+    primaryContainer = ExpressiveIndigoContainer,
+    onPrimaryContainer = TextPrimary,
+    secondary = ExpressiveIndigo,
+    onSecondary = TextPrimary,
+    secondaryContainer = CarbonElevated,
+    onSecondaryContainer = TextPrimary,
     background = ObsidianBg,
     onBackground = TextPrimary,
     surface = CarbonSurface,
@@ -37,26 +53,26 @@ private val ReelFinDarkScheme = darkColorScheme(
 private val ReelFinTypography = Typography(
     headlineLarge = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.8).sp
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.9).sp
     ),
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        lineHeight = 29.sp,
+        lineHeight = 30.sp,
         letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 19.sp,
-        lineHeight = 24.sp,
+        lineHeight = 25.sp,
         letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
-        lineHeight = 20.sp
+        lineHeight = 21.sp
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,

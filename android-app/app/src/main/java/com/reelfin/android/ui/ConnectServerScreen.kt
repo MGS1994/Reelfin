@@ -8,30 +8,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -46,9 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -71,8 +62,13 @@ import com.reelfin.android.data.QuickConnectAuthRequest
 import com.reelfin.android.data.ServerSession
 import com.reelfin.android.data.SessionManager
 import com.reelfin.android.tv.LocalIsTv
+import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
-import com.reelfin.android.ui.theme.CinemaAmber
+import com.reelfin.android.ui.theme.ElectricCyan
+import com.reelfin.android.ui.theme.ExpressiveIndigo
+import com.reelfin.android.ui.theme.ExpressiveIndigoContainer
+import com.reelfin.android.ui.theme.ExpressiveIndigoGlow
+import com.reelfin.android.ui.theme.FocusHaloWhite
 import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
@@ -102,15 +98,50 @@ internal fun ConnectServerScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
+    var tipTitle by remember(isTv) {
+        mutableStateOf(if (isTv) "QUICK CONNECT RECOMMENDED" else "DIRECT SERVER SIGN-IN")
+    }
+    var tipBody by remember(isTv) {
+        mutableStateOf(
+            if (isTv) {
+                "Enter your Jellyfin server address once, then approve the 6-digit code from your phone or browser."
+            } else {
+                "Enter your Jellyfin server URL and sign in with your account or Quick Connect."
+            }
+        )
+    }
+
+    val backFocus = remember { FocusRequester() }
+    val qcTabFocus = remember { FocusRequester() }
+    val pwdTabFocus = remember { FocusRequester() }
     val urlFocus = remember { FocusRequester() }
     val usernameFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
+    val skipFocus = remember { FocusRequester() }
 
-    val canSubmit = !busy && serverUrl.isNotBlank() && (useQuickConnect || username.isNotBlank())
+    val activeTabFocus = if (useQuickConnect) qcTabFocus else pwdTabFocus
+
+    // On TV, place initial focus directly on the Server URL field (never trapped on the Back button).
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(80)
+            runCatching { urlFocus.requestFocus() }
+        }
+    }
 
     fun submitForm() {
-        if (!canSubmit) return
+        if (busy) return
+        if (serverUrl.isBlank()) {
+            errorMessage = "Enter your Jellyfin server address (e.g. http://192.168.1.7:8096)."
+            runCatching { urlFocus.requestFocus() }
+            return
+        }
+        if (!useQuickConnect && username.isBlank()) {
+            errorMessage = "Enter your Jellyfin username to sign in."
+            runCatching { usernameFocus.requestFocus() }
+            return
+        }
         keyboardController?.hide()
         scope.launch {
             busy = true
@@ -178,213 +209,297 @@ internal fun ConnectServerScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF131520), ObsidianBg, ObsidianBg)
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
+    OnboardingWizardShell(
+        currentStep = 2,
+        title = "Connect Jellyfin",
+        subtitle = if (isTv) {
+            "Link your Jellyfin media server using Quick Connect or your password."
+        } else {
+            "Sign in once to your Jellyfin server. Your session stays encrypted on this device."
+        },
+        tipTitle = tipTitle,
+        tipBody = tipBody,
+        onBack = onChangeMode,
+        backLabel = "Sources",
+        backFocusRequester = backFocus,
+        backDownFocusRequester = activeTabFocus,
+        backRightFocusRequester = activeTabFocus
     ) {
-        GlassIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Change source mode",
-            onClick = onChangeMode,
-            modifier = Modifier
-                .padding(if (isTv) 28.dp else 16.dp)
-                .align(Alignment.TopStart)
+        Text(
+            text = "SIGN-IN METHOD",
+            color = TextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(bottom = 10.dp)
         )
 
-        Column(
+        // Material 3 Expressive Segmented Mode Switcher:
+        // Selected state = Expressive Indigo fill + Electric Cyan accent;
+        // TV Focus state = Pure Luminous White 3dp outer halo (never ambiguous!).
+        Row(
             modifier = Modifier
-                .align(Alignment.Center)
                 .fillMaxWidth()
-                .widthIn(max = if (isTv) 540.dp else 600.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 68.dp),
-            verticalArrangement = Arrangement.Center
+                .clip(RoundedCornerShape(16.dp))
+                .background(ObsidianBg.copy(alpha = 0.65f))
+                .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                .padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(CinemaAmber.copy(alpha = 0.14f))
-                    .border(1.dp, CinemaAmber.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CinemaAmber, modifier = Modifier.size(30.dp))
+            val modes = if (isTv) {
+                listOf(Triple(true, "Quick Connect", qcTabFocus), Triple(false, "Password", pwdTabFocus))
+            } else {
+                listOf(Triple(false, "Password", pwdTabFocus), Triple(true, "Quick Connect", qcTabFocus))
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Connect Jellyfin", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
-            Text(
-                text = if (isTv) {
-                    "Use Quick Connect to sign in effortlessly from your phone or computer — no TV typing needed."
-                } else {
-                    "Sign in once to your Jellyfin server. Your credentials stay saved securely on this device."
-                },
-                color = TextSecondary,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(top = 6.dp, bottom = 24.dp)
-            )
+            modes.forEachIndexed { index, (isQc, label, tabFocus) ->
+                val selected = useQuickConnect == isQc
+                val tabShape = RoundedCornerShape(12.dp)
+                val leftTarget = if (index == 0) backFocus else modes[0].third
+                val rightTarget = if (index == 0) modes[1].third else FocusRequester.Default
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CarbonSurface)
-                    .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-                    .padding(4.dp)
-            ) {
-                val modes = if (isTv) {
-                    listOf(true to "Quick Connect", false to "Password")
-                } else {
-                    listOf(false to "Password", true to "Quick Connect")
-                }
-                modes.forEach { (isQc, label) ->
-                    val selected = useQuickConnect == isQc
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) CinemaAmber else Color.Transparent)
-                            .bouncyClickable(
-                                scaleDown = 0.96f,
-                                focusShape = RoundedCornerShape(10.dp),
-                                focusScale = 1.02f
-                            ) {
-                                useQuickConnect = isQc
-                                errorMessage = null
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(tabFocus)
+                        .focusProperties {
+                            up = backFocus
+                            down = urlFocus
+                            left = leftTarget
+                            right = rightTarget
+                        }
+                        .bouncyClickable(
+                            scaleDown = 0.96f,
+                            focusShape = tabShape,
+                            focusScale = 1.03f,
+                            onFocused = {
+                                if (isQc) {
+                                    tipTitle = "QUICK CONNECT"
+                                    tipBody = "Generate a 6-digit code and approve it from Jellyfin on your phone or PC — no password typing on TV."
+                                } else {
+                                    tipTitle = "USERNAME & PASSWORD"
+                                    tipBody = "Sign in directly with your Jellyfin account credentials. Saved securely with on-device encryption."
+                                }
                             }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                        ) {
+                            useQuickConnect = isQc
+                            errorMessage = null
+                        }
+                        .clip(tabShape)
+                        .background(if (selected) ExpressiveIndigoContainer else Color.Transparent)
+                        .border(
+                            width = if (selected) 1.5.dp else 0.dp,
+                            color = if (selected) ElectricCyan.copy(alpha = 0.7f) else Color.Transparent,
+                            shape = tabShape
+                        )
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(ElectricCyan)
+                            )
+                        }
                         Text(
                             text = label,
-                            color = if (selected) ObsidianBg else TextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                            color = if (selected) ElectricCyan else TextSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                         )
                     }
                 }
             }
+        }
 
-            Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
 
-            ModernTextField(
-                value = serverUrl,
-                onValueChange = { serverUrl = it },
-                placeholder = "Server URL (e.g. http://192.168.1.7:8097)",
-                keyboardType = KeyboardType.Uri,
-                imeAction = if (useQuickConnect) ImeAction.Done else ImeAction.Next,
-                focusRequester = urlFocus,
-                nextFocusRequester = if (useQuickConnect) submitFocus else usernameFocus,
-                hideKeyboardOnAdvance = useQuickConnect,
-                onImeAction = if (useQuickConnect) {
-                    {
-                        keyboardController?.hide()
-                        if (canSubmit) submitForm() else runCatching { submitFocus.requestFocus() }
-                    }
-                } else null
+        Text(
+            text = "SERVER ADDRESS",
+            color = TextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+
+        ModernTextField(
+            value = serverUrl,
+            onValueChange = {
+                serverUrl = it
+                errorMessage = null
+            },
+            placeholder = "http://192.168.1.7:8096",
+            keyboardType = KeyboardType.Uri,
+            imeAction = if (useQuickConnect) ImeAction.Done else ImeAction.Next,
+            focusRequester = urlFocus,
+            previousFocusRequester = activeTabFocus,
+            nextFocusRequester = if (useQuickConnect) submitFocus else usernameFocus,
+            hideKeyboardOnAdvance = useQuickConnect,
+            onFocused = {
+                tipTitle = "JELLYFIN SERVER URL"
+                tipBody = "Press OK to enter your server IP and port (default 8096). Press Down anytime to move to the next field."
+            },
+            onImeAction = if (useQuickConnect) {
+                {
+                    keyboardController?.hide()
+                    if (serverUrl.isNotBlank()) submitForm() else runCatching { submitFocus.requestFocus() }
+                }
+            } else null
+        )
+
+        if (!useQuickConnect) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "ACCOUNT CREDENTIALS",
+                color = TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(bottom = 8.dp)
             )
-
-            if (!useQuickConnect) {
-                Spacer(Modifier.height(12.dp))
-                ModernTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    placeholder = "Username",
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Next,
-                    focusRequester = usernameFocus,
-                    previousFocusRequester = urlFocus,
-                    nextFocusRequester = passwordFocus
-                )
-                Spacer(Modifier.height(12.dp))
-                ModernTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    placeholder = "Password",
-                    isPassword = true,
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done,
-                    focusRequester = passwordFocus,
-                    previousFocusRequester = usernameFocus,
-                    nextFocusRequester = submitFocus,
-                    hideKeyboardOnAdvance = true,
-                    onImeAction = {
-                        keyboardController?.hide()
-                        if (canSubmit) submitForm() else runCatching { submitFocus.requestFocus() }
-                    }
-                )
-            } else if (quickConnectCode != null) {
-                Spacer(Modifier.height(16.dp))
-                Surface(
-                    color = CarbonSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
+            ModernTextField(
+                value = username,
+                onValueChange = {
+                    username = it
+                    errorMessage = null
+                },
+                placeholder = "Username",
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Next,
+                focusRequester = usernameFocus,
+                previousFocusRequester = urlFocus,
+                nextFocusRequester = passwordFocus,
+                onFocused = {
+                    tipTitle = "JELLYFIN USERNAME"
+                    tipBody = "Enter your Jellyfin user profile name, then press Next or Down to enter your password."
+                }
+            )
+            Spacer(Modifier.height(12.dp))
+            ModernTextField(
+                value = password,
+                onValueChange = {
+                    password = it
+                    errorMessage = null
+                },
+                placeholder = "Password (leave blank if none)",
+                isPassword = true,
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+                focusRequester = passwordFocus,
+                previousFocusRequester = usernameFocus,
+                nextFocusRequester = submitFocus,
+                hideKeyboardOnAdvance = true,
+                onFocused = {
+                    tipTitle = "JELLYFIN PASSWORD"
+                    tipBody = "Press Done on the keyboard or move Down to Sign In."
+                },
+                onImeAction = {
+                    keyboardController?.hide()
+                    submitForm()
+                }
+            )
+        } else if (quickConnectCode != null) {
+            Spacer(Modifier.height(18.dp))
+            Surface(
+                color = ExpressiveIndigoGlow,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.5.dp, ElectricCyan.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(if (isTv) 22.dp else 18.dp)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(if (isTv) 24.dp else 20.dp)
-                    ) {
-                        Text("Approve in Jellyfin → Quick Connect", color = TextSecondary, fontSize = if (isTv) 14.sp else 12.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = quickConnectCode!!,
-                            color = CinemaAmber,
-                            fontSize = if (isTv) 44.sp else 34.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 8.sp
-                        )
-                    }
+                    Text(
+                        text = "Approve in Jellyfin → Quick Connect",
+                        color = TextSecondary,
+                        fontSize = if (isTv) 14.sp else 12.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = quickConnectCode!!,
+                        color = ElectricCyan,
+                        fontSize = if (isTv) 44.sp else 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 8.sp
+                    )
                 }
             }
+        }
 
-            if (errorMessage != null) {
+        if (errorMessage != null) {
+            Surface(
+                color = Color(0x29EF4444),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0x66F87171)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp)
+            ) {
                 Text(
                     text = errorMessage!!,
                     color = Color(0xFFFCA5A5),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 12.dp)
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
+        }
 
-            Spacer(Modifier.height(22.dp))
-            Button(
-                onClick = ::submitForm,
-                enabled = canSubmit,
-                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                shape = RoundedCornerShape(16.dp),
+        Spacer(Modifier.height(22.dp))
+
+        ExpressiveFocusButton(
+            text = when {
+                busy -> "Connecting..."
+                useQuickConnect -> if (quickConnectCode != null) "Refresh Quick Connect Code" else "Get Quick Connect Code"
+                else -> "Sign In to Jellyfin"
+            },
+            icon = if (useQuickConnect) Icons.Default.QrCode2 else Icons.Default.Key,
+            enabled = !busy,
+            primary = true,
+            onFocused = {
+                tipTitle = if (useQuickConnect) "GENERATE PAIRING CODE" else "SIGN IN"
+                tipBody = if (useQuickConnect) {
+                    "Press OK to request a Quick Connect code from your Jellyfin server."
+                } else {
+                    "Press OK to connect and load your Jellyfin movies and shows."
+                }
+            },
+            onClick = ::submitForm,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(submitFocus)
+                .focusProperties {
+                    up = if (useQuickConnect) urlFocus else passwordFocus
+                    down = if (canSkipToSmb) skipFocus else FocusRequester.Default
+                    left = backFocus
+                }
+        )
+
+        if (canSkipToSmb) {
+            Spacer(Modifier.height(12.dp))
+            ExpressiveFocusButton(
+                text = "Skip for now & set up SMB Shares",
+                icon = Icons.Default.Storage,
+                primary = false,
+                onFocused = {
+                    tipTitle = "SET UP LOCAL SMB SHARES"
+                    tipBody = "Skip Jellyfin for now and connect a NAS or Windows PC folder over Wi-Fi."
+                },
+                onClick = onSkipToSmb,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .focusRequester(submitFocus)
-            ) {
-                Text(
-                    text = when {
-                        busy -> "Connecting..."
-                        useQuickConnect -> if (quickConnectCode != null) "Refresh Code" else "Get Quick Connect Code"
-                        else -> "Sign In"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-            }
-
-            if (canSkipToSmb) {
-                Spacer(Modifier.height(10.dp))
-                TextButton(
-                    onClick = onSkipToSmb,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Text("Skip for now & set up SMB Shares", color = TextSecondary, fontSize = 13.sp)
-                }
-            }
+                    .focusRequester(skipFocus)
+                    .focusProperties {
+                        up = submitFocus
+                        left = backFocus
+                    }
+            )
         }
     }
 }
@@ -401,8 +516,10 @@ internal fun ModernTextField(
     nextFocusRequester: FocusRequester? = null,
     previousFocusRequester: FocusRequester? = null,
     hideKeyboardOnAdvance: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     onImeAction: (() -> Unit)? = null
 ) {
+    val isTv = LocalIsTv.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
@@ -437,10 +554,29 @@ internal fun ModernTextField(
         }
     }
 
+    val fieldShape = RoundedCornerShape(16.dp)
+    val borderWidth = when {
+        isFocused && isTv -> 3.dp
+        isFocused -> 2.dp
+        else -> 1.dp
+    }
+    val borderColor = when {
+        isFocused && isTv -> FocusHaloWhite
+        isFocused -> ElectricCyan
+        else -> HairlineBorder
+    }
+
     val fieldModifier = Modifier
         .fillMaxWidth()
         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-        .onFocusChanged { isFocused = it.isFocused }
+        .focusProperties {
+            if (previousFocusRequester != null) up = previousFocusRequester
+            if (nextFocusRequester != null) down = nextFocusRequester
+        }
+        .onFocusChanged { state ->
+            isFocused = state.isFocused
+            if (state.isFocused) onFocused?.invoke()
+        }
         .onPreviewKeyEvent { keyEvent ->
             if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when (keyEvent.key) {
@@ -453,21 +589,20 @@ internal fun ModernTextField(
                     true
                 }
                 Key.DirectionDown -> {
-                    if (hideKeyboardOnAdvance) keyboardController?.hide()
-                    if (!focusManager.moveFocus(FocusDirection.Down)) moveToNext()
+                    moveToNext()
                     true
                 }
                 Key.DirectionUp -> {
-                    if (!focusManager.moveFocus(FocusDirection.Up)) moveToPrevious()
+                    moveToPrevious()
                     true
                 }
                 else -> false
             }
         }
         .border(
-            width = if (isFocused) 1.5.dp else 1.dp,
-            color = if (isFocused) CinemaAmber else HairlineBorder,
-            shape = RoundedCornerShape(14.dp)
+            width = borderWidth,
+            color = borderColor,
+            shape = fieldShape
         )
 
     TextField(
@@ -487,15 +622,15 @@ internal fun ModernTextField(
             onGo = { triggerAction() },
             onSearch = { triggerAction() }
         ),
-        shape = RoundedCornerShape(14.dp),
+        shape = fieldShape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = CarbonSurface,
-            unfocusedContainerColor = CarbonSurface,
+            focusedContainerColor = CarbonElevated,
+            unfocusedContainerColor = ObsidianBg.copy(alpha = 0.72f),
             focusedTextColor = TextPrimary,
             unfocusedTextColor = TextPrimary,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
-            cursorColor = CinemaAmber
+            cursorColor = ElectricCyan
         ),
         modifier = fieldModifier
     )

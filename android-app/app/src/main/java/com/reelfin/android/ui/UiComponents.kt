@@ -41,16 +41,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -63,7 +67,10 @@ import coil.request.ImageRequest
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
-import com.reelfin.android.ui.theme.CinemaAmber
+import com.reelfin.android.ui.theme.ElectricCyan
+import com.reelfin.android.ui.theme.ExpressiveIndigo
+import com.reelfin.android.ui.theme.ExpressiveIndigoContainer
+import com.reelfin.android.ui.theme.FocusHaloWhite
 import com.reelfin.android.ui.theme.GlassSurface
 import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
@@ -71,19 +78,28 @@ import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 
 /**
- * Tactile spring press scale + Android TV / Google TV Cinema Amber D-pad focus ring modifier.
+ * Tactile spring press scale + high-contrast Luminous White Android TV / Google TV D-pad focus halo.
+ * Using pure luminous white strictly for TV focus ensures the remote cursor never blends into cyan or indigo fills.
  */
 fun Modifier.bouncyClickable(
     scaleDown: Float = 0.955f,
-    focusShape: Shape = RoundedCornerShape(14.dp),
+    focusShape: Shape = RoundedCornerShape(16.dp),
     focusScale: Float = 1.045f,
+    enabled: Boolean = true,
+    onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val isTv = LocalIsTv.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val focused by interactionSource.collectIsFocusedAsState()
+
+    LaunchedEffect(focused) {
+        if (focused) onFocused?.invoke()
+    }
+
     val targetScale = when {
+        !enabled -> 1f
         pressed -> scaleDown
         focused && isTv -> focusScale
         else -> 1f
@@ -101,18 +117,128 @@ fun Modifier.bouncyClickable(
             scaleX = scale
             scaleY = scale
         }
-        .then(
+        .drawWithContent {
+            drawContent()
             if (focused) {
-                Modifier.border(2.5.dp, CinemaAmber, focusShape)
-            } else {
-                Modifier
+                val outline = focusShape.createOutline(size, layoutDirection, this)
+                drawOutline(
+                    outline = outline,
+                    color = FocusHaloWhite.copy(alpha = 0.08f)
+                )
+                drawOutline(
+                    outline = outline,
+                    color = FocusHaloWhite,
+                    style = Stroke(width = 3.dp.toPx())
+                )
             }
-        )
+        }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
+            enabled = enabled,
             onClick = onClick
         )
+}
+
+/**
+ * Modern Material 3 Expressive pill button with unmistakable Luminous White TV remote focus halo.
+ */
+@Composable
+fun ExpressiveFocusButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    primary: Boolean = true,
+    onFocused: (() -> Unit)? = null
+) {
+    val isTv = LocalIsTv.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+
+    LaunchedEffect(focused) {
+        if (focused) onFocused?.invoke()
+    }
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            !enabled -> 1f
+            pressed -> 0.96f
+            focused && isTv -> 1.04f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "expressiveBtnScale"
+    )
+
+    val shape = RoundedCornerShape(18.dp)
+    val bgColor = when {
+        !enabled -> CarbonElevated.copy(alpha = 0.55f)
+        primary && focused -> ElectricCyan
+        primary -> ElectricCyan.copy(alpha = 0.92f)
+        focused -> ExpressiveIndigoContainer
+        else -> CarbonElevated
+    }
+    val contentColor = when {
+        !enabled -> TextMuted
+        primary -> ObsidianBg
+        else -> TextPrimary
+    }
+
+    Box(
+        modifier = modifier
+            .height(if (isTv) 54.dp else 52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(bgColor)
+            .border(
+                width = if (focused) 3.dp else 1.dp,
+                color = when {
+                    focused -> FocusHaloWhite
+                    primary -> ElectricCyan
+                    else -> HairlineBorder
+                },
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable
@@ -227,7 +353,7 @@ data class DockDestination(
 )
 
 /**
- * Modern floating translucent glass bottom dock replacing the stock Material slab.
+ * Modern floating translucent Expressive glass bottom dock for phones & tablets.
  */
 @Composable
 fun FloatingGlassDock(
@@ -260,12 +386,12 @@ fun FloatingGlassDock(
                 destinations.forEach { dest ->
                     val selected = dest.id == selectedId
                     val pillBg by animateColorAsState(
-                        targetValue = if (selected) CinemaAmber.copy(alpha = 0.16f) else Color.Transparent,
+                        targetValue = if (selected) ExpressiveIndigoContainer else Color.Transparent,
                         animationSpec = tween(180),
                         label = "dockPill"
                     )
                     val tint by animateColorAsState(
-                        targetValue = if (selected) CinemaAmber else TextMuted,
+                        targetValue = if (selected) ElectricCyan else TextMuted,
                         animationSpec = tween(180),
                         label = "dockTint"
                     )
@@ -301,7 +427,7 @@ fun FloatingGlassDock(
 }
 
 /**
- * 10-foot Android TV & Google TV left navigation rail with Cinema Amber D-pad focus rings.
+ * 10-foot Android TV & Google TV left navigation rail with Expressive Indigo styling and Luminous White focus halos.
  */
 @Composable
 fun TvNavigationRail(
@@ -315,8 +441,8 @@ fun TvNavigationRail(
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .width(196.dp)
-            .background(Color(0xFF0A0C12))
+            .width(200.dp)
+            .background(Color(0xFF0C1020))
     ) {
         Column(
             modifier = Modifier
@@ -332,9 +458,13 @@ fun TvNavigationRail(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CinemaAmber),
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(ElectricCyan, ExpressiveIndigo)
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -359,12 +489,12 @@ fun TvNavigationRail(
             destinations.forEach { dest ->
                 val selected = dest.id == selectedId
                 val rowBg by animateColorAsState(
-                    targetValue = if (selected) CinemaAmber.copy(alpha = 0.16f) else Color.Transparent,
+                    targetValue = if (selected) ExpressiveIndigoContainer else Color.Transparent,
                     animationSpec = tween(160),
                     label = "tvRailBg"
                 )
                 val iconTint by animateColorAsState(
-                    targetValue = if (selected) CinemaAmber else TextMuted,
+                    targetValue = if (selected) ElectricCyan else TextMuted,
                     animationSpec = tween(160),
                     label = "tvRailTint"
                 )
@@ -372,11 +502,11 @@ fun TvNavigationRail(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(rowBg)
                         .bouncyClickable(
                             scaleDown = 0.96f,
-                            focusShape = RoundedCornerShape(14.dp),
+                            focusShape = RoundedCornerShape(16.dp),
                             focusScale = 1.03f,
                             onClick = { onSelect(dest.id) }
                         )
@@ -413,10 +543,10 @@ fun TvNavigationRail(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .bouncyClickable(
                         scaleDown = 0.96f,
-                        focusShape = RoundedCornerShape(14.dp),
+                        focusShape = RoundedCornerShape(16.dp),
                         focusScale = 1.03f,
                         onClick = onRefresh
                     )
@@ -441,10 +571,10 @@ fun TvNavigationRail(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .bouncyClickable(
                         scaleDown = 0.96f,
-                        focusShape = RoundedCornerShape(14.dp),
+                        focusShape = RoundedCornerShape(16.dp),
                         focusScale = 1.03f,
                         onClick = onOpenAccount
                     )
@@ -453,7 +583,7 @@ fun TvNavigationRail(
                 Icon(
                     imageVector = Icons.Default.AccountCircle,
                     contentDescription = "Sources and account",
-                    tint = CinemaAmber,
+                    tint = ElectricCyan,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(12.dp))
@@ -484,16 +614,16 @@ fun GlassIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(42.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.52f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            .size(44.dp)
             .bouncyClickable(
                 scaleDown = 0.9f,
                 focusShape = CircleShape,
-                focusScale = 1.08f,
+                focusScale = 1.1f,
                 onClick = onClick
-            ),
+            )
+            .clip(CircleShape)
+            .background(CarbonElevated.copy(alpha = 0.78f))
+            .border(1.dp, HairlineBorder, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
