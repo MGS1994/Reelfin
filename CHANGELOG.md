@@ -2,6 +2,11 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.10.0 (2026-12-09)
+
+- fix(ui): fix sorting type for community rating (`1d9d8e4`)
+- feat: add media collections, segments, and offline downloads support (`1082d46`)
+
 ## v0.9.0 (2026-12-09)
 
 - feat(tv): add native Android TV and Google TV support (`1eadc5d`)
