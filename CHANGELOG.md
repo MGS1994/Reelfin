@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.5.0 (2026-12-08)
+
+- feat(player): add picture-in-picture and transparent title logos (`7d8f0f6`)
+
 ## v0.4.0 (2026-12-08)
 
 - feat(smb): replace TMDB API key with zero-key metadata scraper (`0b7f169`)
