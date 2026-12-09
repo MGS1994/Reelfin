@@ -11,12 +11,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
@@ -39,9 +44,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -72,6 +91,7 @@ internal fun ConnectServerScreen(
 ) {
     val scope = rememberCoroutineScope()
     val isTv = LocalIsTv.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val deviceId = remember { sessionManager.getOrCreateDeviceId() }
     var useQuickConnect by remember(isTv) { mutableStateOf(isTv) }
     var serverUrl by remember { mutableStateOf(sessionManager.getLastServerUrl()) }
@@ -81,6 +101,52 @@ internal fun ConnectServerScreen(
     var quickConnectSecret by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+
+    val urlFocus = remember { FocusRequester() }
+    val usernameFocus = remember { FocusRequester() }
+    val passwordFocus = remember { FocusRequester() }
+    val submitFocus = remember { FocusRequester() }
+
+    val canSubmit = !busy && serverUrl.isNotBlank() && (useQuickConnect || username.isNotBlank())
+
+    fun submitForm() {
+        if (!canSubmit) return
+        keyboardController?.hide()
+        scope.launch {
+            busy = true
+            errorMessage = null
+            if (!useQuickConnect) {
+                runCatching {
+                    val normalized = JellyfinClient.normalizeUrl(serverUrl)
+                    val service = JellyfinClient.createService(normalized)
+                    val auth = JellyfinClient.authHeader(deviceId)
+                    val info = service.getPublicInfo(auth)
+                    val res = service.authenticateByName(auth, AuthRequest(username.trim(), password))
+                    ServerSession(
+                        serverUrl = normalized,
+                        serverName = info.serverName,
+                        userId = res.user.id,
+                        username = res.user.name,
+                        accessToken = res.accessToken,
+                        deviceId = deviceId
+                    )
+                }.onSuccess { onConnected(it) }
+                    .onFailure { errorMessage = it.message ?: "Failed to sign in." }
+            } else {
+                runCatching {
+                    val normalized = JellyfinClient.normalizeUrl(serverUrl)
+                    val service = JellyfinClient.createService(normalized)
+                    service.initiateQuickConnect(JellyfinClient.authHeader(deviceId))
+                }.onSuccess {
+                    quickConnectCode = it.code
+                    quickConnectSecret = it.secret
+                }.onFailure {
+                    errorMessage = it.message ?: "Quick Connect unavailable on this server."
+                }
+            }
+            busy = false
+        }
+    }
 
     LaunchedEffect(quickConnectSecret) {
         val secret = quickConnectSecret ?: return@LaunchedEffect
@@ -122,6 +188,7 @@ internal fun ConnectServerScreen(
             )
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
     ) {
         GlassIconButton(
             icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -137,7 +204,8 @@ internal fun ConnectServerScreen(
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .widthIn(max = if (isTv) 540.dp else 600.dp)
-                .padding(horizontal = 24.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 68.dp),
             verticalArrangement = Arrangement.Center
         ) {
             Box(
@@ -209,7 +277,18 @@ internal fun ConnectServerScreen(
             ModernTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
-                placeholder = "Server URL (e.g. http://192.168.1.7:8097)"
+                placeholder = "Server URL (e.g. http://192.168.1.7:8097)",
+                keyboardType = KeyboardType.Uri,
+                imeAction = if (useQuickConnect) ImeAction.Done else ImeAction.Next,
+                focusRequester = urlFocus,
+                nextFocusRequester = if (useQuickConnect) submitFocus else usernameFocus,
+                hideKeyboardOnAdvance = useQuickConnect,
+                onImeAction = if (useQuickConnect) {
+                    {
+                        keyboardController?.hide()
+                        if (canSubmit) submitForm() else runCatching { submitFocus.requestFocus() }
+                    }
+                } else null
             )
 
             if (!useQuickConnect) {
@@ -217,14 +296,29 @@ internal fun ConnectServerScreen(
                 ModernTextField(
                     value = username,
                     onValueChange = { username = it },
-                    placeholder = "Username"
+                    placeholder = "Username",
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Next,
+                    focusRequester = usernameFocus,
+                    previousFocusRequester = urlFocus,
+                    nextFocusRequester = passwordFocus
                 )
                 Spacer(Modifier.height(12.dp))
                 ModernTextField(
                     value = password,
                     onValueChange = { password = it },
                     placeholder = "Password",
-                    isPassword = true
+                    isPassword = true,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                    focusRequester = passwordFocus,
+                    previousFocusRequester = usernameFocus,
+                    nextFocusRequester = submitFocus,
+                    hideKeyboardOnAdvance = true,
+                    onImeAction = {
+                        keyboardController?.hide()
+                        if (canSubmit) submitForm() else runCatching { submitFocus.requestFocus() }
+                    }
                 )
             } else if (quickConnectCode != null) {
                 Spacer(Modifier.height(16.dp))
@@ -262,48 +356,14 @@ internal fun ConnectServerScreen(
 
             Spacer(Modifier.height(22.dp))
             Button(
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        errorMessage = null
-                        if (!useQuickConnect) {
-                            runCatching {
-                                val normalized = JellyfinClient.normalizeUrl(serverUrl)
-                                val service = JellyfinClient.createService(normalized)
-                                val auth = JellyfinClient.authHeader(deviceId)
-                                val info = service.getPublicInfo(auth)
-                                val res = service.authenticateByName(auth, AuthRequest(username.trim(), password))
-                                ServerSession(
-                                    serverUrl = normalized,
-                                    serverName = info.serverName,
-                                    userId = res.user.id,
-                                    username = res.user.name,
-                                    accessToken = res.accessToken,
-                                    deviceId = deviceId
-                                )
-                            }.onSuccess { onConnected(it) }
-                                .onFailure { errorMessage = it.message ?: "Failed to sign in." }
-                        } else {
-                            runCatching {
-                                val normalized = JellyfinClient.normalizeUrl(serverUrl)
-                                val service = JellyfinClient.createService(normalized)
-                                service.initiateQuickConnect(JellyfinClient.authHeader(deviceId))
-                            }.onSuccess {
-                                quickConnectCode = it.code
-                                quickConnectSecret = it.secret
-                            }.onFailure {
-                                errorMessage = it.message ?: "Quick Connect unavailable on this server."
-                            }
-                        }
-                        busy = false
-                    }
-                },
-                enabled = !busy && serverUrl.isNotBlank() && (useQuickConnect || username.isNotBlank()),
+                onClick = ::submitForm,
+                enabled = canSubmit,
                 colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .focusRequester(submitFocus)
             ) {
                 Text(
                     text = when {
@@ -334,14 +394,99 @@ internal fun ModernTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    isPassword: Boolean = false
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    focusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
+    previousFocusRequester: FocusRequester? = null,
+    hideKeyboardOnAdvance: Boolean = false,
+    onImeAction: (() -> Unit)? = null
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var isFocused by remember { mutableStateOf(false) }
+
+    fun moveToNext() {
+        if (hideKeyboardOnAdvance) keyboardController?.hide()
+        if (nextFocusRequester != null) {
+            runCatching { nextFocusRequester.requestFocus() }
+                .onFailure { focusManager.moveFocus(FocusDirection.Down) }
+        } else {
+            focusManager.moveFocus(FocusDirection.Down)
+        }
+    }
+
+    fun moveToPrevious() {
+        if (previousFocusRequester != null) {
+            runCatching { previousFocusRequester.requestFocus() }
+                .onFailure { focusManager.moveFocus(FocusDirection.Up) }
+        } else {
+            focusManager.moveFocus(FocusDirection.Up)
+        }
+    }
+
+    fun triggerAction() {
+        if (onImeAction != null) {
+            onImeAction()
+        } else if (imeAction == ImeAction.Next) {
+            moveToNext()
+        } else {
+            keyboardController?.hide()
+            moveToNext()
+        }
+    }
+
+    val fieldModifier = Modifier
+        .fillMaxWidth()
+        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+        .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (keyEvent.key) {
+                Key.Enter, Key.NumPadEnter -> {
+                    triggerAction()
+                    true
+                }
+                Key.Tab -> {
+                    if (keyEvent.isShiftPressed) moveToPrevious() else moveToNext()
+                    true
+                }
+                Key.DirectionDown -> {
+                    if (hideKeyboardOnAdvance) keyboardController?.hide()
+                    if (!focusManager.moveFocus(FocusDirection.Down)) moveToNext()
+                    true
+                }
+                Key.DirectionUp -> {
+                    if (!focusManager.moveFocus(FocusDirection.Up)) moveToPrevious()
+                    true
+                }
+                else -> false
+            }
+        }
+        .border(
+            width = if (isFocused) 1.5.dp else 1.dp,
+            color = if (isFocused) CinemaAmber else HairlineBorder,
+            shape = RoundedCornerShape(14.dp)
+        )
+
     TextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = { Text(placeholder, color = TextMuted, fontSize = 14.sp) },
         singleLine = true,
         visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+            autoCorrectEnabled = false
+        ),
+        keyboardActions = KeyboardActions(
+            onNext = { moveToNext() },
+            onDone = { if (imeAction == ImeAction.Next) moveToNext() else triggerAction() },
+            onGo = { triggerAction() },
+            onSearch = { triggerAction() }
+        ),
         shape = RoundedCornerShape(14.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = CarbonSurface,
@@ -352,8 +497,6 @@ internal fun ModernTextField(
             unfocusedIndicatorColor = Color.Transparent,
             cursorColor = CinemaAmber
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+        modifier = fieldModifier
     )
 }

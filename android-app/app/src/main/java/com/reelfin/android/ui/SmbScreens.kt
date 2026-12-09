@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,8 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -62,11 +67,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -879,6 +898,7 @@ private fun AddSmbShareDialog(
     onSaved: (SmbShareConfig) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
     var displayName by remember { mutableStateOf("") }
     var host by remember { mutableStateOf(initialHost) }
     var shareName by remember { mutableStateOf("") }
@@ -889,19 +909,93 @@ private fun AddSmbShareDialog(
     var testing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    val hostFocus = remember { FocusRequester() }
+    val shareNameFocus = remember { FocusRequester() }
+    val displayNameFocus = remember { FocusRequester() }
+    val usernameFocus = remember { FocusRequester() }
+    val passwordFocus = remember { FocusRequester() }
+    val domainFocus = remember { FocusRequester() }
+    val connectBtnFocus = remember { FocusRequester() }
+
+    val canConnect = !testing && host.isNotBlank() && shareName.isNotBlank()
+
+    fun submitShare() {
+        if (!canConnect) return
+        keyboardController?.hide()
+        scope.launch {
+            testing = true
+            errorMsg = null
+            val candidate = SmbShareConfig(
+                displayName = displayName.trim().ifBlank { "${host.trim()} / ${shareName.trim()}" },
+                host = host.trim(),
+                shareName = shareName.trim().trim('/', '\\'),
+                username = username.trim(),
+                password = password,
+                domain = domain.trim(),
+                isGuest = isGuest
+            )
+            val res = SmbClientManager.testConnection(candidate)
+            testing = false
+            res.onSuccess { onSaved(candidate) }
+                .onFailure { err -> errorMsg = err.message ?: "Could not connect to SMB share." }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CarbonSurface,
         shape = RoundedCornerShape(22.dp),
         title = { Text("Add SMB Share", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SmbDialogField(value = host, onValueChange = { host = it }, placeholder = "Host / IP (e.g. 192.168.1.10)")
-                SmbDialogField(value = shareName, onValueChange = { shareName = it }, placeholder = "Share Name (e.g. Media or Movies)")
-                SmbDialogField(value = displayName, onValueChange = { displayName = it }, placeholder = "Display Name (optional)")
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+            ) {
+                SmbDialogField(
+                    value = host,
+                    onValueChange = { host = it },
+                    placeholder = "Host / IP (e.g. 192.168.1.10)",
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                    focusRequester = hostFocus,
+                    nextFocusRequester = shareNameFocus
+                )
+                SmbDialogField(
+                    value = shareName,
+                    onValueChange = { shareName = it },
+                    placeholder = "Share Name (e.g. Media or Movies)",
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Next,
+                    focusRequester = shareNameFocus,
+                    previousFocusRequester = hostFocus,
+                    nextFocusRequester = displayNameFocus
+                )
+                SmbDialogField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    placeholder = "Display Name (optional)",
+                    keyboardType = KeyboardType.Text,
+                    imeAction = if (isGuest) ImeAction.Done else ImeAction.Next,
+                    focusRequester = displayNameFocus,
+                    previousFocusRequester = shareNameFocus,
+                    nextFocusRequester = if (isGuest) connectBtnFocus else usernameFocus,
+                    hideKeyboardOnAdvance = isGuest,
+                    onImeAction = if (isGuest) {
+                        {
+                            keyboardController?.hide()
+                            if (canConnect) submitShare() else runCatching { connectBtnFocus.requestFocus() }
+                        }
+                    } else null
+                )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { isGuest = !isGuest }
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -914,9 +1008,42 @@ private fun AddSmbShareDialog(
                 }
 
                 if (!isGuest) {
-                    SmbDialogField(value = username, onValueChange = { username = it }, placeholder = "Username")
-                    SmbDialogField(value = password, onValueChange = { password = it }, placeholder = "Password", isPassword = true)
-                    SmbDialogField(value = domain, onValueChange = { domain = it }, placeholder = "Workgroup / Domain (optional)")
+                    SmbDialogField(
+                        value = username,
+                        onValueChange = { username = it },
+                        placeholder = "Username",
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Next,
+                        focusRequester = usernameFocus,
+                        previousFocusRequester = displayNameFocus,
+                        nextFocusRequester = passwordFocus
+                    )
+                    SmbDialogField(
+                        value = password,
+                        onValueChange = { password = it },
+                        placeholder = "Password",
+                        isPassword = true,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next,
+                        focusRequester = passwordFocus,
+                        previousFocusRequester = usernameFocus,
+                        nextFocusRequester = domainFocus
+                    )
+                    SmbDialogField(
+                        value = domain,
+                        onValueChange = { domain = it },
+                        placeholder = "Workgroup / Domain (optional)",
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Done,
+                        focusRequester = domainFocus,
+                        previousFocusRequester = passwordFocus,
+                        nextFocusRequester = connectBtnFocus,
+                        hideKeyboardOnAdvance = true,
+                        onImeAction = {
+                            keyboardController?.hide()
+                            if (canConnect) submitShare() else runCatching { connectBtnFocus.requestFocus() }
+                        }
+                    )
                 }
 
                 if (errorMsg != null) {
@@ -926,28 +1053,11 @@ private fun AddSmbShareDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    scope.launch {
-                        testing = true
-                        errorMsg = null
-                        val candidate = SmbShareConfig(
-                            displayName = displayName.trim().ifBlank { "${host.trim()} / ${shareName.trim()}" },
-                            host = host.trim(),
-                            shareName = shareName.trim().trim('/', '\\'),
-                            username = username.trim(),
-                            password = password,
-                            domain = domain.trim(),
-                            isGuest = isGuest
-                        )
-                        val res = SmbClientManager.testConnection(candidate)
-                        testing = false
-                        res.onSuccess { onSaved(candidate) }
-                            .onFailure { err -> errorMsg = err.message ?: "Could not connect to SMB share." }
-                    }
-                },
-                enabled = !testing && host.isNotBlank() && shareName.isNotBlank(),
+                onClick = ::submitShare,
+                enabled = canConnect,
                 colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.focusRequester(connectBtnFocus)
             ) {
                 Text(if (testing) "Testing..." else "Connect", fontWeight = FontWeight.Bold)
             }
@@ -971,9 +1081,19 @@ fun FixMatchDialog(
     onSelectCandidate: (MetadataSearchCandidate) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf(initialQuery) }
     var searching by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<MetadataSearchCandidate>>(emptyList()) }
+
+    fun runSearch() {
+        keyboardController?.hide()
+        scope.launch {
+            searching = true
+            results = OpenMetadataClient.searchCandidates(query, isTv)
+            searching = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (query.isNotBlank()) {
@@ -992,19 +1112,20 @@ fun FixMatchDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SmbDialogField(value = query, onValueChange = { query = it }, placeholder = "Search title...")
+                        SmbDialogField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = "Search title...",
+                            imeAction = ImeAction.Search,
+                            hideKeyboardOnAdvance = true,
+                            onImeAction = ::runSearch
+                        )
                     }
                     GlassIconButton(
                         icon = Icons.Default.Search,
                         contentDescription = "Search",
                         tint = CinemaAmber,
-                        onClick = {
-                            scope.launch {
-                                searching = true
-                                results = OpenMetadataClient.searchCandidates(query, isTv)
-                                searching = false
-                            }
-                        }
+                        onClick = ::runSearch
                     )
                 }
                 if (searching) {
@@ -1085,14 +1206,99 @@ private fun SmbDialogField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    isPassword: Boolean = false
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    focusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
+    previousFocusRequester: FocusRequester? = null,
+    hideKeyboardOnAdvance: Boolean = false,
+    onImeAction: (() -> Unit)? = null
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var isFocused by remember { mutableStateOf(false) }
+
+    fun moveToNext() {
+        if (hideKeyboardOnAdvance) keyboardController?.hide()
+        if (nextFocusRequester != null) {
+            runCatching { nextFocusRequester.requestFocus() }
+                .onFailure { focusManager.moveFocus(FocusDirection.Down) }
+        } else {
+            focusManager.moveFocus(FocusDirection.Down)
+        }
+    }
+
+    fun moveToPrevious() {
+        if (previousFocusRequester != null) {
+            runCatching { previousFocusRequester.requestFocus() }
+                .onFailure { focusManager.moveFocus(FocusDirection.Up) }
+        } else {
+            focusManager.moveFocus(FocusDirection.Up)
+        }
+    }
+
+    fun triggerAction() {
+        if (onImeAction != null) {
+            onImeAction()
+        } else if (imeAction == ImeAction.Next) {
+            moveToNext()
+        } else {
+            keyboardController?.hide()
+            moveToNext()
+        }
+    }
+
+    val fieldModifier = Modifier
+        .fillMaxWidth()
+        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+        .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (keyEvent.key) {
+                Key.Enter, Key.NumPadEnter -> {
+                    triggerAction()
+                    true
+                }
+                Key.Tab -> {
+                    if (keyEvent.isShiftPressed) moveToPrevious() else moveToNext()
+                    true
+                }
+                Key.DirectionDown -> {
+                    if (hideKeyboardOnAdvance) keyboardController?.hide()
+                    if (!focusManager.moveFocus(FocusDirection.Down)) moveToNext()
+                    true
+                }
+                Key.DirectionUp -> {
+                    if (!focusManager.moveFocus(FocusDirection.Up)) moveToPrevious()
+                    true
+                }
+                else -> false
+            }
+        }
+        .border(
+            width = if (isFocused) 1.5.dp else 1.dp,
+            color = if (isFocused) CinemaAmber else HairlineBorder,
+            shape = RoundedCornerShape(12.dp)
+        )
+
     TextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = { Text(placeholder, color = TextMuted, fontSize = 13.sp) },
         singleLine = true,
         visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+            autoCorrectEnabled = false
+        ),
+        keyboardActions = KeyboardActions(
+            onNext = { moveToNext() },
+            onDone = { if (imeAction == ImeAction.Next) moveToNext() else triggerAction() },
+            onGo = { triggerAction() },
+            onSearch = { triggerAction() }
+        ),
         shape = RoundedCornerShape(12.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = CarbonElevated,
@@ -1103,8 +1309,6 @@ private fun SmbDialogField(
             unfocusedIndicatorColor = Color.Transparent,
             cursorColor = CinemaAmber
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+        modifier = fieldModifier
     )
 }

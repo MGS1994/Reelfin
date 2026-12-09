@@ -31,6 +31,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
@@ -60,9 +62,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -678,6 +690,10 @@ internal fun BrowseScreen(
         }
 
         if (tab == NavTab.Search) {
+            val focusManager = LocalFocusManager.current
+            val keyboardController = LocalSoftwareKeyboardController.current
+            var searchFocused by remember { mutableStateOf(false) }
+
             TextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
@@ -691,6 +707,20 @@ internal fun BrowseScreen(
                     }
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    imeAction = ImeAction.Search,
+                    autoCorrectEnabled = false
+                ),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        keyboardController?.hide()
+                        focusManager.moveFocus(FocusDirection.Down)
+                    },
+                    onDone = {
+                        keyboardController?.hide()
+                        focusManager.moveFocus(FocusDirection.Down)
+                    }
+                ),
                 shape = RoundedCornerShape(16.dp),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = CarbonSurface,
@@ -704,7 +734,23 @@ internal fun BrowseScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
-                    .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                    .onFocusChanged { searchFocused = it.isFocused }
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                            Key.Enter, Key.NumPadEnter, Key.DirectionDown -> {
+                                keyboardController?.hide()
+                                focusManager.moveFocus(FocusDirection.Down)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .border(
+                        width = if (searchFocused) 1.5.dp else 1.dp,
+                        color = if (searchFocused) CinemaAmber else HairlineBorder,
+                        shape = RoundedCornerShape(16.dp)
+                    )
             )
             Spacer(Modifier.height(12.dp))
         }
