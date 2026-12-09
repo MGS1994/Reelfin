@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.8.0 (2026-12-09)
+
+- feat(ci/cd): add robust APK release signing and signature verification (`67dcea4`)
+
 ## v0.7.0 (2026-12-09)
 
 - fix(playback, api): improve data sanitization and resilience (`8401faf`)
