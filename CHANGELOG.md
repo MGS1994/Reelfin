@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.17.0 (2026-12-09)
+
+- refactor(ui): update navigation focus handling and theme colors (`6040c44`)
+
 ## v0.16.0 (2026-12-09)
 
 - fix(ui): update color palette and improve back navigation (`390bb6f`)
