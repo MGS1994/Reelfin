@@ -1,15 +1,19 @@
 package com.reelfin.android.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,12 +47,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -429,6 +439,10 @@ fun FloatingGlassDock(
 /**
  * 10-foot Android TV & Google TV left navigation rail with Expressive Indigo styling and Luminous White focus halos.
  */
+/**
+ * Auto-collapsing Android TV / Google TV navigation rail.
+ * Shrinks to a sleek 74dp icon-only dock while browsing movies/shows, and smoothly expands to 224dp with labels when focused.
+ */
 @Composable
 fun TvNavigationRail(
     destinations: List<DockDestination>,
@@ -436,33 +450,63 @@ fun TvNavigationRail(
     onSelect: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpenAccount: () -> Unit,
+    activeRailFocusRequester: FocusRequester? = null,
+    contentFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
+    var isExpanded by remember { mutableStateOf(false) }
+    val railWidth by animateDpAsState(
+        targetValue = if (isExpanded) 224.dp else 74.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "tvRailWidth"
+    )
+
+    val itemRequesters = remember(destinations.size) { List(destinations.size) { FocusRequester() } }
+    val refreshFocus = remember { FocusRequester() }
+    val sourcesFocus = remember { FocusRequester() }
+
+    fun requesterFor(index: Int): FocusRequester {
+        val dest = destinations[index]
+        return if (dest.id == selectedId && activeRailFocusRequester != null) {
+            activeRailFocusRequester
+        } else {
+            itemRequesters[index]
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .width(200.dp)
-            .background(Color(0xFF0C1020))
+            .width(railWidth)
+            .background(Color(0xFF0B1020))
+            .onFocusChanged { state -> isExpanded = state.hasFocus }
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(horizontal = 14.dp, vertical = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // ReelFin TV Brand Mark
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                horizontalArrangement = if (isExpanded) Arrangement.Start else Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = 6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(ElectricCyan, ExpressiveIndigo)
+                                colors = listOf(ExpressiveIndigo, ElectricCyan)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -474,19 +518,29 @@ fun TvNavigationRail(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "ReelFin",
-                    color = TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp
-                )
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = fadeIn(tween(130)),
+                    exit = fadeOut(tween(70))
+                ) {
+                    Row {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "ReelFin",
+                            color = TextPrimary,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            destinations.forEach { dest ->
+            destinations.forEachIndexed { index, dest ->
                 val selected = dest.id == selectedId
                 val rowBg by animateColorAsState(
                     targetValue = if (selected) ExpressiveIndigoContainer else Color.Transparent,
@@ -498,19 +552,30 @@ fun TvNavigationRail(
                     animationSpec = tween(160),
                     label = "tvRailTint"
                 )
+                val rowShape = RoundedCornerShape(16.dp)
+                val upTarget = if (index > 0) requesterFor(index - 1) else FocusRequester.Default
+                val downTarget = if (index < destinations.lastIndex) requesterFor(index + 1) else refreshFocus
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (isExpanded) Arrangement.Start else Arrangement.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(rowBg)
+                        .focusRequester(requesterFor(index))
+                        .focusProperties {
+                            up = upTarget
+                            down = downTarget
+                            if (contentFocusRequester != null) right = contentFocusRequester
+                        }
                         .bouncyClickable(
                             scaleDown = 0.96f,
-                            focusShape = RoundedCornerShape(16.dp),
+                            focusShape = rowShape,
                             focusScale = 1.03f,
                             onClick = { onSelect(dest.id) }
                         )
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .clip(rowShape)
+                        .background(rowBg)
+                        .padding(horizontal = if (isExpanded) 13.dp else 0.dp, vertical = 12.dp)
                 ) {
                     Icon(
                         imageVector = dest.icon,
@@ -518,14 +583,23 @@ fun TvNavigationRail(
                         tint = iconTint,
                         modifier = Modifier.size(22.dp)
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = dest.label,
-                        color = if (selected) TextPrimary else TextMuted,
-                        fontSize = 14.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
-                    )
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(130)),
+                        exit = fadeOut(tween(70))
+                    ) {
+                        Row {
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = dest.label,
+                                color = if (selected) TextPrimary else TextMuted,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
 
@@ -539,18 +613,27 @@ fun TvNavigationRail(
             )
             Spacer(Modifier.height(4.dp))
 
+            val lastDestRequester = if (destinations.isNotEmpty()) requesterFor(destinations.lastIndex) else FocusRequester.Default
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isExpanded) Arrangement.Start else Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .focusRequester(refreshFocus)
+                    .focusProperties {
+                        up = lastDestRequester
+                        down = sourcesFocus
+                        if (contentFocusRequester != null) right = contentFocusRequester
+                    }
                     .bouncyClickable(
                         scaleDown = 0.96f,
                         focusShape = RoundedCornerShape(16.dp),
                         focusScale = 1.03f,
                         onClick = onRefresh
                     )
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .padding(horizontal = if (isExpanded) 13.dp else 0.dp, vertical = 11.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
@@ -558,27 +641,43 @@ fun TvNavigationRail(
                     tint = TextMuted,
                     modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "Refresh",
-                    color = TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = fadeIn(tween(130)),
+                    exit = fadeOut(tween(70))
+                ) {
+                    Row {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Refresh",
+                            color = TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isExpanded) Arrangement.Start else Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .focusRequester(sourcesFocus)
+                    .focusProperties {
+                        up = refreshFocus
+                        if (contentFocusRequester != null) right = contentFocusRequester
+                    }
                     .bouncyClickable(
                         scaleDown = 0.96f,
                         focusShape = RoundedCornerShape(16.dp),
                         focusScale = 1.03f,
                         onClick = onOpenAccount
                     )
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .padding(horizontal = if (isExpanded) 13.dp else 0.dp, vertical = 11.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.AccountCircle,
@@ -586,13 +685,23 @@ fun TvNavigationRail(
                     tint = ElectricCyan,
                     modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "Sources",
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = fadeIn(tween(130)),
+                    exit = fadeOut(tween(70))
+                ) {
+                    Row {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Sources",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
         Box(

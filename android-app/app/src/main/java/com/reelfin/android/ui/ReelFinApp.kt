@@ -25,11 +25,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.reelfin.android.data.AppSourceMode
 import com.reelfin.android.data.MediaOrigin
 import com.reelfin.android.data.OfflineDownloadManager
@@ -244,6 +248,15 @@ fun ReelFinApp(
                     }
                 }
 
+                val railFocusRequester = remember { FocusRequester() }
+                val contentFocusRequester = remember { FocusRequester() }
+                val navScope = rememberCoroutineScope()
+
+                // On TV, pressing Back from secondary tabs opens the sidebar / returns to Home instead of abruptly exiting
+                BackHandler(enabled = isTv && state.activeTab != NavTab.Home) {
+                    vm.selectTab(NavTab.Home)
+                }
+
                 val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
                     Box(
                         modifier = contentModifier
@@ -256,7 +269,9 @@ fun ReelFinApp(
                             ErrorEmptyState(
                                 message = state.loadError!!,
                                 onRetry = vm::refreshLibrary,
-                                onSwitchServer = { showSettingsDialog = true }
+                                onSwitchServer = { showSettingsDialog = true },
+                                contentFocusRequester = contentFocusRequester,
+                                railFocusRequester = if (isTv) railFocusRequester else null
                             )
                         } else {
                             AnimatedContent(
@@ -287,7 +302,9 @@ fun ReelFinApp(
                                                 vm.triggerRescanAllSmb()
                                             }
                                         },
-                                        onOpenAccount = { showSettingsDialog = true }
+                                        onOpenAccount = { showSettingsDialog = true },
+                                        railFocusRequester = if (isTv) railFocusRequester else null,
+                                        contentFocusRequester = if (isTv) contentFocusRequester else null
                                     )
 
                                     NavTab.Folders -> SmbFoldersAndManagerScreen(
@@ -301,7 +318,9 @@ fun ReelFinApp(
                                         onIndexAndScrapeFolder = vm::triggerScrapeFolder,
                                         onRemoveIndexedFolder = vm::removeIndexedFolder,
                                         onRescanAll = vm::triggerRescanAllSmb,
-                                        onPlayRawVideo = { video -> vm.startPlayback(video) }
+                                        onPlayRawVideo = { video -> vm.startPlayback(video) },
+                                        railFocusRequester = if (isTv) railFocusRequester else null,
+                                        contentFocusRequester = if (isTv) contentFocusRequester else null
                                     )
 
                                     else -> BrowseScreen(
@@ -312,7 +331,9 @@ fun ReelFinApp(
                                         onSearchQueryChange = vm::setSearchQuery,
                                         onSelect = vm::selectItem,
                                         onOpenDownloads = { vm.setShowDownloads(true) },
-                                        onOpenAccount = { showSettingsDialog = true }
+                                        onOpenAccount = { showSettingsDialog = true },
+                                        railFocusRequester = if (isTv) railFocusRequester else null,
+                                        contentFocusRequester = if (isTv) contentFocusRequester else null
                                     )
                                 }
                             }
@@ -341,7 +362,12 @@ fun ReelFinApp(
                             destinations = dockDestinations,
                             selectedId = state.activeTab.id,
                             onSelect = { id ->
-                                vm.selectTab(NavTab.entries.firstOrNull { it.id == id } ?: NavTab.Home)
+                                val nextTab = NavTab.entries.firstOrNull { it.id == id } ?: NavTab.Home
+                                vm.selectTab(nextTab)
+                                navScope.launch {
+                                    delay(120)
+                                    runCatching { contentFocusRequester.requestFocus() }
+                                }
                             },
                             onRefresh = {
                                 vm.refreshLibrary()
@@ -349,7 +375,9 @@ fun ReelFinApp(
                                     vm.triggerRescanAllSmb()
                                 }
                             },
-                            onOpenAccount = { showSettingsDialog = true }
+                            onOpenAccount = { showSettingsDialog = true },
+                            activeRailFocusRequester = railFocusRequester,
+                            contentFocusRequester = contentFocusRequester
                         )
                         mainContent(Modifier.weight(1f))
                     }

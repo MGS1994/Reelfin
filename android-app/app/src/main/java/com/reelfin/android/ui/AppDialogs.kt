@@ -55,6 +55,8 @@ import com.reelfin.android.smb.OfflineDownloadRecord
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
+import com.reelfin.android.ui.theme.ElectricCyan
+import com.reelfin.android.ui.theme.ExpressiveIndigoContainer
 import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
@@ -107,16 +109,17 @@ internal fun SourcesAndAccountDialog(
                 ) {
                     AppSourceMode.entries.forEach { m ->
                         val active = sourceMode == m
+                        val tabShape = RoundedCornerShape(9.dp)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) CinemaAmber else Color.Transparent)
                                 .bouncyClickable(
                                     scaleDown = 0.96f,
-                                    focusShape = RoundedCornerShape(9.dp),
-                                    focusScale = 1.02f
+                                    focusShape = tabShape,
+                                    focusScale = 1.03f
                                 ) { onSelectSourceMode(m) }
+                                .clip(tabShape)
+                                .background(if (active) ExpressiveIndigoContainer else Color.Transparent)
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -126,9 +129,9 @@ internal fun SourcesAndAccountDialog(
                                     AppSourceMode.SMB -> "SMB"
                                     AppSourceMode.BOTH -> "Both"
                                 },
-                                color = if (active) ObsidianBg else TextSecondary,
+                                color = if (active) ElectricCyan else TextSecondary,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
                             )
                         }
                     }
@@ -313,7 +316,12 @@ internal fun SourcesAndAccountDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !checkingUpdate, onClick = onCheckOrOpenUpdate)
+                        .bouncyClickable(
+                            enabled = !checkingUpdate,
+                            focusShape = RoundedCornerShape(12.dp),
+                            focusScale = 1.02f,
+                            onClick = onCheckOrOpenUpdate
+                        )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -356,9 +364,11 @@ internal fun SourcesAndAccountDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Done", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
-            }
+            ExpressiveFocusButton(
+                text = "Done",
+                primary = true,
+                onClick = onDismiss
+            )
         }
     )
 }
@@ -483,32 +493,34 @@ internal fun AppUpdateDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = !updateProgress.isDownloading,
-                onClick = onPrimaryAction,
-                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                val label = when {
-                    updateProgress.isDownloading -> "Downloading..."
-                    isSigMismatch -> "Open Release Page"
-                    updateProgress.downloadedFile != null -> "Install Now"
-                    else -> "Update Now"
-                }
-                Text(label, fontWeight = FontWeight.Bold)
+            val label = when {
+                updateProgress.isDownloading -> "Downloading..."
+                isSigMismatch -> "Open Release Page"
+                updateProgress.downloadedFile != null -> "Install Now"
+                else -> "Update Now"
             }
+            ExpressiveFocusButton(
+                text = label,
+                enabled = !updateProgress.isDownloading,
+                primary = true,
+                onClick = onPrimaryAction
+            )
         },
         dismissButton = {
             if (!updateProgress.isDownloading) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isSigMismatch && updateProgress.downloadedFile?.exists() == true) {
-                        TextButton(onClick = onBypassSignatureInstall) {
-                            Text("Try Anyway", color = CinemaAmber, fontSize = 12.sp)
-                        }
+                        ExpressiveFocusButton(
+                            text = "Try Anyway",
+                            primary = false,
+                            onClick = onBypassSignatureInstall
+                        )
                     }
-                    TextButton(onClick = onDismiss) {
-                        Text("Later", color = TextSecondary)
-                    }
+                    ExpressiveFocusButton(
+                        text = "Later",
+                        primary = false,
+                        onClick = onDismiss
+                    )
                 }
             }
         }

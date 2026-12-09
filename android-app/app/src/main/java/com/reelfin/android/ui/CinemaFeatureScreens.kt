@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -61,8 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,13 +103,20 @@ enum class LibrarySortOption(val label: String) {
 fun CollectionShelfCard(
     collection: UnifiedMediaItem,
     modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val isTv = LocalIsTv.current
+    val cardShape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .bouncyClickable(focusShape = RoundedCornerShape(16.dp), onClick = onClick)
+            .bouncyClickable(
+                focusShape = cardShape,
+                focusScale = 1.045f,
+                onFocused = onFocused,
+                onClick = onClick
+            )
+            .clip(cardShape)
             .then(if (isTv) Modifier.padding(4.dp) else Modifier)
     ) {
         Box(
@@ -179,6 +191,16 @@ fun CollectionDetailScreen(
     var items by remember(collection.id) { mutableStateOf<List<UnifiedMediaItem>>(emptyList()) }
     var loading by remember(collection.id) { mutableStateOf(true) }
     var errorMsg by remember(collection.id) { mutableStateOf<String?>(null) }
+
+    val backFocus = remember { FocusRequester() }
+    val firstItemFocus = remember { FocusRequester() }
+
+    LaunchedEffect(isTv, items.isNotEmpty()) {
+        if (isTv && items.isNotEmpty()) {
+            delay(90)
+            runCatching { firstItemFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(collection.id, jellyfinSession) {
         loading = true
@@ -307,9 +329,14 @@ fun CollectionDetailScreen(
                             .fillMaxSize()
                             .navigationBarsPadding()
                     ) {
-                        items(items, key = { it.id }) { mediaItem ->
+                        itemsIndexed(items, key = { _, it -> it.id }) { idx, mediaItem ->
                             ModernPosterCard(
                                 item = mediaItem,
+                                modifier = Modifier
+                                    .then(if (idx == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
+                                    .focusProperties {
+                                        if (idx == 0) up = backFocus
+                                    },
                                 onClick = { onSelectItem(mediaItem) }
                             )
                         }
@@ -326,6 +353,10 @@ fun CollectionDetailScreen(
                 .statusBarsPadding()
                 .padding(16.dp)
                 .align(Alignment.TopStart)
+                .focusRequester(backFocus)
+                .focusProperties {
+                    if (items.isNotEmpty()) down = firstItemFocus
+                }
         )
     }
 }

@@ -331,7 +331,9 @@ fun SmbFoldersAndManagerScreen(
     onRescanAll: () -> Unit,
     onPlayRawVideo: (UnifiedMediaItem) -> Unit,
     onFinishSetup: (() -> Unit)? = null,
-    onOpenSettings: (() -> Unit)? = null
+    onOpenSettings: (() -> Unit)? = null,
+    railFocusRequester: FocusRequester? = null,
+    contentFocusRequester: FocusRequester? = null
 ) {
     val context = LocalContext.current
     val isTv = LocalIsTv.current
@@ -968,7 +970,12 @@ fun SmbFoldersAndManagerScreen(
                                         icon = Icons.Default.WifiFind,
                                         enabled = !scanningLan,
                                         primary = true,
-                                        onClick = ::triggerLanScan
+                                        onClick = ::triggerLanScan,
+                                        modifier = Modifier
+                                            .then(if (contentFocusRequester != null) Modifier.focusRequester(contentFocusRequester) else Modifier)
+                                            .focusProperties {
+                                                if (railFocusRequester != null) left = railFocusRequester
+                                            }
                                     )
                                 }
 
