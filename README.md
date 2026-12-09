@@ -26,9 +26,10 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 
 <!-- AUTO_RELEASE_NOTES_START -->
 ### v0.6.0 (2026-12-09)
+- feat(android): build release APK with R8 minification and caching (`83c4830`)
 - feat(updater): add in-app GitHub releases auto-updater and R8 rules (`ab4c195`)
 
-_Latest update: feat(updater): add in-app GitHub releases auto-updater and R8 rules. See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_Latest update: feat(android): build release APK with R8 minification and caching. See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---
