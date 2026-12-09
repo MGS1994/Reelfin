@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -115,6 +116,8 @@ import com.reelfin.android.smb.IndexedSmbFolder
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbLibraryScraper
 import com.reelfin.android.smb.SmbScrapeProgress
+import com.reelfin.android.tv.LocalIsTv
+import com.reelfin.android.tv.TvWatchNextManager
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -159,8 +162,12 @@ private sealed interface AppRoute {
 }
 
 @Composable
-fun ReelFinApp() {
+fun ReelFinApp(
+    deepLinkPlayItemId: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     val context = LocalContext.current
+    val isTv = LocalIsTv.current
     val sessionManager = remember(context) { SessionManager(context) }
     val smbDb = remember(context) { SmbCatalogDatabase(context) }
     val scope = rememberCoroutineScope()
@@ -366,6 +373,59 @@ fun ReelFinApp() {
         }
     }
 
+    // Keep Android TV & Google TV "Play Next" home screen row synced with Continue Watching & Next Up
+    LaunchedEffect(isTv, resumeItems, nextUpItems) {
+        if (isTv) {
+            TvWatchNextManager.syncWatchNext(context, resumeItems, nextUpItems)
+        }
+    }
+
+    // Resolve incoming Google TV Play Next deep links (reelfin://play?id=...)
+    LaunchedEffect(deepLinkPlayItemId, activeMode, activeSession, resumeItems, nextUpItems, libraryItems, loading) {
+        val targetId = deepLinkPlayItemId ?: return@LaunchedEffect
+        if (activeMode == null) return@LaunchedEffect
+
+        val directMatch = resumeItems.firstOrNull { it.id == targetId }
+            ?: nextUpItems.firstOrNull { it.id == targetId }
+            ?: libraryItems.firstOrNull { it.id == targetId }
+            ?: libraryItems.asSequence().flatMap { it.smbEpisodes.asSequence() }.firstOrNull { it.id == targetId }
+
+        if (directMatch != null) {
+            onConsumeDeepLink()
+            startPlayback(directMatch)
+            return@LaunchedEffect
+        }
+
+        if (!loading) {
+            val smbRecord = withContext(Dispatchers.IO) { smbDb.getMediaById(targetId) }
+            if (smbRecord != null) {
+                val share = smbShares.firstOrNull { it.id == smbRecord.shareId }
+                if (share != null) {
+                    onConsumeDeepLink()
+                    startPlayback(UnifiedMediaMapper.fromSmbRecord(smbRecord, share))
+                    return@LaunchedEffect
+                }
+            }
+            if (activeSession != null && targetId.startsWith("jf:")) {
+                val jfId = targetId.removePrefix("jf:")
+                val fetched = runCatching {
+                    val service = JellyfinClient.createService(activeSession.serverUrl)
+                    val auth = JellyfinClient.authHeader(activeSession.deviceId, activeSession.accessToken)
+                    val full = service.getItemDetail(auth, activeSession.userId, jfId)
+                    UnifiedMediaMapper.fromJellyfin(activeSession, full)
+                }.getOrNull()
+                if (fetched != null) {
+                    onConsumeDeepLink()
+                    startPlayback(fetched)
+                    return@LaunchedEffect
+                }
+            }
+            if (libraryItems.isNotEmpty() || loadError != null) {
+                onConsumeDeepLink()
+            }
+        }
+    }
+
     val currentRoute: AppRoute = when {
         activeMode == null -> AppRoute.Onboarding
         activePlayback != null -> AppRoute.Player(activeSession, activePlayback!!)
@@ -540,93 +600,123 @@ fun ReelFinApp() {
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ObsidianBg)
-                ) {
-                    if (loading && activeTab != NavTab.Folders) {
-                        HomeSkeletonLoader()
-                    } else if (loadError != null && filteredLibrary.isEmpty() && activeTab != NavTab.Folders) {
-                        ErrorEmptyState(
-                            message = loadError!!,
-                            onRetry = { refreshTrigger++ },
-                            onSwitchServer = { showSettingsDialog = true }
-                        )
-                    } else {
-                        AnimatedContent(
-                            targetState = activeTab,
-                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                            label = "tabCrossfade"
-                        ) { tab ->
-                            when (tab) {
-                                NavTab.Home -> HomeScreen(
-                                    hasBothSources = hasBoth,
-                                    hasSmb = hasSmb,
-                                    sourceFilter = sourceFilter,
-                                    onSourceFilterChange = { sourceFilter = it },
-                                    scrapeProgress = scrapeProgress,
-                                    resumeItems = filteredResume,
-                                    nextUpItems = filteredNextUp,
-                                    libraryItems = filteredLibrary,
-                                    onSelect = { selectedItem = it },
-                                    onPlay = { startPlayback(it) },
-                                    onOpenFolders = { activeTab = NavTab.Folders },
-                                    onRefresh = {
-                                        refreshTrigger++
-                                        if (hasSmb && !scrapeProgress.isRunning) {
-                                            triggerRescanAllSmb()
-                                        }
-                                    },
-                                    onOpenAccount = { showSettingsDialog = true }
-                                )
+                val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
+                    Box(
+                        modifier = contentModifier
+                            .fillMaxSize()
+                            .background(ObsidianBg)
+                    ) {
+                        if (loading && activeTab != NavTab.Folders) {
+                            HomeSkeletonLoader()
+                        } else if (loadError != null && filteredLibrary.isEmpty() && activeTab != NavTab.Folders) {
+                            ErrorEmptyState(
+                                message = loadError!!,
+                                onRetry = { refreshTrigger++ },
+                                onSwitchServer = { showSettingsDialog = true }
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = activeTab,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                label = "tabCrossfade"
+                            ) { tab ->
+                                when (tab) {
+                                    NavTab.Home -> HomeScreen(
+                                        hasBothSources = hasBoth,
+                                        hasSmb = hasSmb,
+                                        sourceFilter = sourceFilter,
+                                        onSourceFilterChange = { sourceFilter = it },
+                                        scrapeProgress = scrapeProgress,
+                                        resumeItems = filteredResume,
+                                        nextUpItems = filteredNextUp,
+                                        libraryItems = filteredLibrary,
+                                        onSelect = { selectedItem = it },
+                                        onPlay = { startPlayback(it) },
+                                        onOpenFolders = { activeTab = NavTab.Folders },
+                                        onRefresh = {
+                                            refreshTrigger++
+                                            if (hasSmb && !scrapeProgress.isRunning) {
+                                                triggerRescanAllSmb()
+                                            }
+                                        },
+                                        onOpenAccount = { showSettingsDialog = true }
+                                    )
 
-                                NavTab.Folders -> SmbFoldersAndManagerScreen(
-                                    shares = smbShares,
-                                    indexedFolders = indexedFolders,
-                                    scrapeProgress = scrapeProgress,
-                                    smbDb = smbDb,
-                                    isSetupFlow = false,
-                                    onAddOrUpdateShare = { share ->
-                                        smbShares = sessionManager.upsertSmbShare(share)
-                                    },
-                                    onDeleteShare = { share ->
-                                        smbShares = sessionManager.removeSmbShare(share.id)
-                                        smbDb.deleteByShare(share.id)
-                                        indexedFolders = smbDb.getIndexedFolders()
-                                        refreshTrigger++
-                                    },
-                                    onIndexAndScrapeFolder = { share, path, kind ->
-                                        triggerScrapeFolder(share, path, kind)
-                                    },
-                                    onRemoveIndexedFolder = { folderId ->
-                                        smbDb.removeIndexedFolder(folderId)
-                                        indexedFolders = smbDb.getIndexedFolders()
-                                    },
-                                    onRescanAll = { triggerRescanAllSmb() },
-                                    onPlayRawVideo = { video -> startPlayback(video) }
-                                )
+                                    NavTab.Folders -> SmbFoldersAndManagerScreen(
+                                        shares = smbShares,
+                                        indexedFolders = indexedFolders,
+                                        scrapeProgress = scrapeProgress,
+                                        smbDb = smbDb,
+                                        isSetupFlow = false,
+                                        onAddOrUpdateShare = { share ->
+                                            smbShares = sessionManager.upsertSmbShare(share)
+                                        },
+                                        onDeleteShare = { share ->
+                                            smbShares = sessionManager.removeSmbShare(share.id)
+                                            smbDb.deleteByShare(share.id)
+                                            indexedFolders = smbDb.getIndexedFolders()
+                                            refreshTrigger++
+                                        },
+                                        onIndexAndScrapeFolder = { share, path, kind ->
+                                            triggerScrapeFolder(share, path, kind)
+                                        },
+                                        onRemoveIndexedFolder = { folderId ->
+                                            smbDb.removeIndexedFolder(folderId)
+                                            indexedFolders = smbDb.getIndexedFolders()
+                                        },
+                                        onRescanAll = { triggerRescanAllSmb() },
+                                        onPlayRawVideo = { video -> startPlayback(video) }
+                                    )
 
-                                else -> BrowseScreen(
-                                    tab = tab,
-                                    libraryItems = filteredLibrary,
-                                    searchQuery = searchQuery,
-                                    onSearchQueryChange = { searchQuery = it },
-                                    onSelect = { selectedItem = it },
-                                    onOpenAccount = { showSettingsDialog = true }
-                                )
+                                    else -> BrowseScreen(
+                                        tab = tab,
+                                        libraryItems = filteredLibrary,
+                                        searchQuery = searchQuery,
+                                        onSearchQueryChange = { searchQuery = it },
+                                        onSelect = { selectedItem = it },
+                                        onOpenAccount = { showSettingsDialog = true }
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    FloatingGlassDock(
-                        destinations = dockDestinations,
-                        selectedId = activeTab.id,
-                        onSelect = { id ->
-                            activeTab = NavTab.entries.firstOrNull { it.id == id } ?: NavTab.Home
-                        },
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                        if (!isTv) {
+                            FloatingGlassDock(
+                                destinations = dockDestinations,
+                                selectedId = activeTab.id,
+                                onSelect = { id ->
+                                    activeTab = NavTab.entries.firstOrNull { it.id == id } ?: NavTab.Home
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+                        }
+                    }
+                }
+
+                if (isTv) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ObsidianBg)
+                    ) {
+                        TvNavigationRail(
+                            destinations = dockDestinations,
+                            selectedId = activeTab.id,
+                            onSelect = { id ->
+                                activeTab = NavTab.entries.firstOrNull { it.id == id } ?: NavTab.Home
+                            },
+                            onRefresh = {
+                                refreshTrigger++
+                                if (hasSmb && !scrapeProgress.isRunning) {
+                                    triggerRescanAllSmb()
+                                }
+                            },
+                            onOpenAccount = { showSettingsDialog = true }
+                        )
+                        mainContent(Modifier.weight(1f))
+                    }
+                } else {
+                    mainContent(Modifier)
                 }
             }
         }
@@ -1089,6 +1179,9 @@ private fun HomeScreen(
     onRefresh: () -> Unit,
     onOpenAccount: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 20.dp
+    val posterWidth = if (isTv) 156.dp else 132.dp
     val featured = remember(libraryItems) { libraryItems.take(5) }
     val movies = remember(libraryItems) { libraryItems.filter { it.type == "Movie" } }
     val series = remember(libraryItems) { libraryItems.filter { it.type == "Series" } }
@@ -1139,7 +1232,7 @@ private fun HomeScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 112.dp)
+                contentPadding = PaddingValues(bottom = if (isTv) 42.dp else 112.dp)
             ) {
                 if (featured.isNotEmpty()) {
                     item {
@@ -1150,7 +1243,7 @@ private fun HomeScreen(
                         )
                     }
                 } else {
-                    item { Spacer(Modifier.statusBarsPadding().height(72.dp)) }
+                    item { Spacer(Modifier.statusBarsPadding().height(if (isTv) 24.dp else 72.dp)) }
                 }
 
                 // Clean segmented source switcher in Both mode
@@ -1159,7 +1252,7 @@ private fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                                .padding(horizontal = horizontalPad, vertical = 10.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(CarbonSurface)
                                 .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
@@ -1172,7 +1265,11 @@ private fun HomeScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(9.dp))
                                         .background(if (active) CinemaAmber else Color.Transparent)
-                                        .clickable { onSourceFilterChange(sf) }
+                                        .bouncyClickable(
+                                            scaleDown = 0.96f,
+                                            focusShape = RoundedCornerShape(9.dp),
+                                            focusScale = 1.02f
+                                        ) { onSourceFilterChange(sf) }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1196,7 +1293,7 @@ private fun HomeScreen(
                             border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .padding(horizontal = horizontalPad, vertical = 6.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1234,13 +1331,13 @@ private fun HomeScreen(
                     item {
                         SectionTitle("Movies")
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp)
                         ) {
                             items(movies, key = { it.id }) { item ->
                                 ModernPosterCard(
                                     item = item,
-                                    modifier = Modifier.width(132.dp),
+                                    modifier = Modifier.width(posterWidth),
                                     onClick = { onSelect(item) }
                                 )
                             }
@@ -1252,13 +1349,13 @@ private fun HomeScreen(
                     item {
                         SectionTitle("Series")
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp)
                         ) {
                             items(series, key = { it.id }) { item ->
                                 ModernPosterCard(
                                     item = item,
-                                    modifier = Modifier.width(132.dp),
+                                    modifier = Modifier.width(posterWidth),
                                     onClick = { onSelect(item) }
                                 )
                             }
@@ -1270,13 +1367,13 @@ private fun HomeScreen(
                     item {
                         SectionTitle("My List")
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            contentPadding = PaddingValues(horizontal = horizontalPad),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp)
                         ) {
                             items(favorites, key = { "fav-${it.id}" }) { item ->
                                 ModernPosterCard(
                                     item = item,
-                                    modifier = Modifier.width(132.dp),
+                                    modifier = Modifier.width(posterWidth),
                                     onClick = { onSelect(item) }
                                 )
                             }
@@ -1286,48 +1383,50 @@ private fun HomeScreen(
             }
         }
 
-        // Scroll-aware Top Header: transparent over Hero, frosted dark bar when scrolled
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(headerBg)
-                .statusBarsPadding()
-        ) {
-            Row(
+        // Scroll-aware Top Header on mobile/tablets (TV uses left TvNavigationRail)
+        if (!isTv) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .background(headerBg)
+                    .statusBarsPadding()
             ) {
-                Text(
-                    text = "ReelFin",
-                    color = TextPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassIconButton(
-                        icon = Icons.Default.Refresh,
-                        contentDescription = "Refresh",
-                        onClick = onRefresh
-                    )
-                    GlassIconButton(
-                        icon = Icons.Default.AccountCircle,
-                        contentDescription = "Sources and account",
-                        tint = CinemaAmber,
-                        onClick = onOpenAccount
-                    )
-                }
-            }
-            if (isHeaderSolid) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(HairlineBorder)
-                )
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ReelFin",
+                        color = TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassIconButton(
+                            icon = Icons.Default.Refresh,
+                            contentDescription = "Refresh",
+                            onClick = onRefresh
+                        )
+                        GlassIconButton(
+                            icon = Icons.Default.AccountCircle,
+                            contentDescription = "Sources and account",
+                            tint = CinemaAmber,
+                            onClick = onOpenAccount
+                        )
+                    }
+                }
+                if (isHeaderSolid) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(HairlineBorder)
+                    )
+                }
             }
         }
     }
@@ -1339,12 +1438,13 @@ private fun HeroCarousel(
     onSelect: (UnifiedMediaItem) -> Unit,
     onPlay: (UnifiedMediaItem) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     val pagerState = rememberPagerState(pageCount = { items.size })
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(470.dp)
+            .height(if (isTv) 380.dp else 470.dp)
     ) {
         HorizontalPager(
             state = pagerState,
@@ -1354,7 +1454,7 @@ private fun HeroCarousel(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable { onSelect(item) }
+                    .then(if (!isTv) Modifier.clickable { onSelect(item) } else Modifier)
             ) {
                 CinemaArtwork(
                     url = item.backdropUrl.ifBlank { item.posterUrl },
@@ -1379,7 +1479,11 @@ private fun HeroCarousel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = 36.dp)
+                        .padding(
+                            start = if (isTv) 32.dp else 20.dp,
+                            end = if (isTv) 32.dp else 20.dp,
+                            bottom = 32.dp
+                        )
                 ) {
                     Text(
                         text = item.name,
@@ -1472,6 +1576,8 @@ private fun BrowseScreen(
     onSelect: (UnifiedMediaItem) -> Unit,
     onOpenAccount: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 20.dp
     var selectedGenre by remember(tab) { mutableStateOf("All") }
 
     val baseItems = remember(tab, libraryItems) {
@@ -1505,7 +1611,7 @@ private fun BrowseScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = horizontalPad, vertical = if (isTv) 20.dp else 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1514,12 +1620,14 @@ private fun BrowseScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = TextPrimary
             )
-            GlassIconButton(
-                icon = Icons.Default.AccountCircle,
-                contentDescription = "Sources and account",
-                tint = CinemaAmber,
-                onClick = onOpenAccount
-            )
+            if (!isTv) {
+                GlassIconButton(
+                    icon = Icons.Default.AccountCircle,
+                    contentDescription = "Sources and account",
+                    tint = CinemaAmber,
+                    onClick = onOpenAccount
+                )
+            }
         }
 
         if (tab == NavTab.Search) {
@@ -1548,7 +1656,7 @@ private fun BrowseScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = horizontalPad)
                     .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
             )
             Spacer(Modifier.height(12.dp))
@@ -1556,7 +1664,7 @@ private fun BrowseScreen(
 
         if (genres.size > 2) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
+                contentPadding = PaddingValues(horizontal = horizontalPad),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp)
             ) {
@@ -1571,7 +1679,11 @@ private fun BrowseScreen(
                                 if (active) CinemaAmber else HairlineBorder,
                                 RoundedCornerShape(12.dp)
                             )
-                            .clickable { selectedGenre = genre }
+                            .bouncyClickable(
+                                scaleDown = 0.95f,
+                                focusShape = RoundedCornerShape(12.dp),
+                                focusScale = 1.05f
+                            ) { selectedGenre = genre }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -1600,10 +1712,15 @@ private fun BrowseScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 112.dp),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 112.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                columns = GridCells.Adaptive(minSize = if (isTv) 144.dp else 112.dp),
+                contentPadding = PaddingValues(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = 6.dp,
+                    bottom = if (isTv) 36.dp else 112.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 22.dp else 18.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filtered, key = { it.id }) { item ->
@@ -1622,15 +1739,18 @@ private fun LandscapeRow(
     items: List<UnifiedMediaItem>,
     onClick: (UnifiedMediaItem) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = if (isTv) 32.dp else 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 14.dp)
     ) {
         items(items, key = { it.id }) { item ->
             Column(
                 modifier = Modifier
-                    .width(244.dp)
-                    .bouncyClickable { onClick(item) }
+                    .width(if (isTv) 280.dp else 244.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .bouncyClickable(focusShape = RoundedCornerShape(16.dp)) { onClick(item) }
+                    .then(if (isTv) Modifier.padding(4.dp) else Modifier)
             ) {
                 Box(
                     modifier = Modifier
@@ -1715,11 +1835,13 @@ private fun LandscapeRow(
 
 @Composable
 private fun SectionTitle(title: String) {
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 20.dp
     Text(
         text = title,
         style = MaterialTheme.typography.titleLarge,
         color = TextPrimary,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
+        modifier = Modifier.padding(start = horizontalPad, end = horizontalPad, top = 24.dp, bottom = 12.dp)
     )
 }
 
@@ -1729,7 +1851,13 @@ private fun ModernPosterCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(modifier = modifier.bouncyClickable(onClick = onClick)) {
+    val isTv = LocalIsTv.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .bouncyClickable(focusShape = RoundedCornerShape(16.dp), onClick = onClick)
+            .then(if (isTv) Modifier.padding(4.dp) else Modifier)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1842,6 +1970,8 @@ private fun DetailScreen(
     onMetadataUpdated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 36.dp else 20.dp
     val isSmb = initialItem.origin == MediaOrigin.SMB
 
     var item by remember(initialItem.id) { mutableStateOf(initialItem) }
@@ -1981,7 +2111,7 @@ private fun DetailScreen(
 
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = horizontalPad)
                         .navigationBarsPadding()
                 ) {
                     Text(
@@ -2259,7 +2389,7 @@ private fun DetailScreen(
             if (seasons.size > 1) {
                 item {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(seasons, key = { it.first.ifBlank { it.second } }) { (seasonKey, seasonLabel) ->
@@ -2269,7 +2399,11 @@ private fun DetailScreen(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (isSelected) CinemaAmber else CarbonSurface)
                                     .border(1.dp, if (isSelected) CinemaAmber else HairlineBorder, RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .bouncyClickable(
+                                        scaleDown = 0.95f,
+                                        focusShape = RoundedCornerShape(12.dp),
+                                        focusScale = 1.05f
+                                    ) {
                                         selectedSeasonKey = seasonKey
                                         if (isSmb) {
                                             episodes = item.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == seasonKey }
@@ -2401,8 +2535,14 @@ private fun DetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .bouncyClickable(scaleDown = 0.97f) { onPlay(ep, nextEp) }
-                                .padding(horizontal = 20.dp, vertical = 9.dp),
+                                .padding(horizontal = horizontalPad, vertical = 4.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .bouncyClickable(
+                                    scaleDown = 0.98f,
+                                    focusShape = RoundedCornerShape(14.dp),
+                                    focusScale = 1.015f
+                                ) { onPlay(ep, nextEp) }
+                                .padding(horizontal = if (isTv) 10.dp else 0.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -2563,8 +2703,9 @@ private fun ConnectServerScreen(
     onConnected: (ServerSession) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val isTv = LocalIsTv.current
     val deviceId = remember { sessionManager.getOrCreateDeviceId() }
-    var useQuickConnect by remember { mutableStateOf(false) }
+    var useQuickConnect by remember(isTv) { mutableStateOf(isTv) }
     var serverUrl by remember { mutableStateOf(sessionManager.getLastServerUrl()) }
     var username by remember { mutableStateOf(sessionManager.getLastUsername()) }
     var password by remember { mutableStateOf("") }
@@ -2619,13 +2760,15 @@ private fun ConnectServerScreen(
             contentDescription = "Change source mode",
             onClick = onChangeMode,
             modifier = Modifier
-                .padding(16.dp)
+                .padding(if (isTv) 28.dp else 16.dp)
                 .align(Alignment.TopStart)
         )
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .widthIn(max = if (isTv) 540.dp else 600.dp)
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center
         ) {
@@ -2642,7 +2785,11 @@ private fun ConnectServerScreen(
             Spacer(Modifier.height(16.dp))
             Text("Connect Jellyfin", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
             Text(
-                text = "Sign in once to your Jellyfin server. Your credentials stay saved securely on this device.",
+                text = if (isTv) {
+                    "Use Quick Connect to sign in effortlessly from your phone or computer — no TV typing needed."
+                } else {
+                    "Sign in once to your Jellyfin server. Your credentials stay saved securely on this device."
+                },
                 color = TextSecondary,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 6.dp, bottom = 24.dp)
@@ -2656,14 +2803,23 @@ private fun ConnectServerScreen(
                     .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
-                listOf(false to "Password", true to "Quick Connect").forEach { (isQc, label) ->
+                val modes = if (isTv) {
+                    listOf(true to "Quick Connect", false to "Password")
+                } else {
+                    listOf(false to "Password", true to "Quick Connect")
+                }
+                modes.forEach { (isQc, label) ->
                     val selected = useQuickConnect == isQc
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selected) CinemaAmber else Color.Transparent)
-                            .clickable {
+                            .bouncyClickable(
+                                scaleDown = 0.96f,
+                                focusShape = RoundedCornerShape(10.dp),
+                                focusScale = 1.02f
+                            ) {
                                 useQuickConnect = isQc
                                 errorMessage = null
                             }
@@ -2712,16 +2868,16 @@ private fun ConnectServerScreen(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(20.dp)
+                        modifier = Modifier.padding(if (isTv) 24.dp else 20.dp)
                     ) {
-                        Text("Approve in Jellyfin → Quick Connect", color = TextSecondary, fontSize = 12.sp)
+                        Text("Approve in Jellyfin → Quick Connect", color = TextSecondary, fontSize = if (isTv) 14.sp else 12.sp)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = quickConnectCode!!,
                             color = CinemaAmber,
-                            fontSize = 34.sp,
+                            fontSize = if (isTv) 44.sp else 34.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 6.sp
+                            letterSpacing = 8.sp
                         )
                     }
                 }

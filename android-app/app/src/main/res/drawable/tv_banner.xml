@@ -1,0 +1,72 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep Obsidian Cinema Background -->
+    <path
+        android:fillColor="#08090D"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle Top-Right Cinema Amber Atmospheric Glow -->
+    <path
+        android:fillColor="#1A150E"
+        android:pathData="M180,0 L320,0 L320,180 L220,180 Z" />
+
+    <!-- Subtle Hairline Accent Strip on Left Edge -->
+    <path
+        android:fillColor="#E5A93C"
+        android:pathData="M0,0h4v180h-4z" />
+
+    <!-- ReelFin Circular Play Emblem (Left-Center) -->
+    <path
+        android:fillColor="#14161E"
+        android:pathData="M86,52a38,38 0,1 1,0 76a38,38 0,1 1,0 -76z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M86,52a38,38 0,1 1,0 76a38,38 0,1 1,0 -76z"
+        android:strokeWidth="5.5"
+        android:strokeColor="#E5A93C" />
+    <path
+        android:fillColor="#E5A93C"
+        android:pathData="M77,71 L104,90 L77,109 Z" />
+
+    <!-- Geometric REELFIN Wordmark -->
+    <!-- R -->
+    <path
+        android:fillColor="#F5F7FA"
+        android:pathData="M144,68h15c6,0 10,3.5 10,9c0,4.5 -2.5,7.5 -6.5,8.5l7.5,14.5h-6.8l-6.8,-13.5h-5.4v13.5h-6V68zM150,73.2v8.2h8.5c3,0 4.6,-1.6 4.6,-4.1c0,-2.5 -1.6,-4.1 -4.6,-4.1H150z" />
+    <!-- E -->
+    <path
+        android:fillColor="#F5F7FA"
+        android:pathData="M174,68h20v5.2h-14v7.8h12.2v5.1h-12.2v8.7h14.4v5.2h-20.4V68z" />
+    <!-- E -->
+    <path
+        android:fillColor="#F5F7FA"
+        android:pathData="M199,68h20v5.2h-14v7.8h12.2v5.1h-12.2v8.7h14.4v5.2h-20.4V68z" />
+    <!-- L -->
+    <path
+        android:fillColor="#F5F7FA"
+        android:pathData="M224,68h6v26.8h13v5.2h-19V68z" />
+    <!-- F (Cinema Amber) -->
+    <path
+        android:fillColor="#E5A93C"
+        android:pathData="M247,68h19.5v5.2h-13.5v8.2h11.8v5.1h-11.8V100h-6V68z" />
+    <!-- I (Cinema Amber) -->
+    <path
+        android:fillColor="#E5A93C"
+        android:pathData="M270.5,68h6v32h-6V68z" />
+    <!-- N (Cinema Amber) -->
+    <path
+        android:fillColor="#E5A93C"
+        android:pathData="M282,68h5.8l13.2,21.5V68h5.8v32h-5.6L287.8,78.2V100H282V68z" />
+
+    <!-- Subtle Subtitle Bar -->
+    <path
+        android:fillColor="#3A3F4F"
+        android:pathData="M144,110h162.8v2h-162.8z" />
+    <path
+        android:fillColor="#E5A93C"
+        android:pathData="M144,110h54v2h-54z" />
+</vector>

@@ -19,8 +19,10 @@
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 
-# Keep FileProvider for in-app APK updater
+# Keep FileProvider & Android TV / Google TV Play Next provider classes
 -keep class androidx.core.content.FileProvider { *; }
+-keep class androidx.tvprovider.** { *; }
+-dontwarn androidx.tvprovider.**
 
 # Keep Media3 ExoPlayer, HLS/DASH reflection factories & Jellyfin FFmpeg JNI native methods
 -keep class androidx.media3.decoder.ffmpeg.** { *; }

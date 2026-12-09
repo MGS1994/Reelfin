@@ -18,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -80,9 +81,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -133,6 +141,8 @@ import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbClientManager
 import com.reelfin.android.smb.SmbDataSource
 import com.reelfin.android.smb.SmbMediaRecord
+import com.reelfin.android.tv.LocalIsTv
+import com.reelfin.android.tv.TvWatchNextManager
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -286,10 +296,13 @@ fun PlayerScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val isTv = LocalIsTv.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val activity = remember(context) { context.findActivity() }
     val mainActivity = activity as? MainActivity
-    val isInPipMode = mainActivity?.isInPipMode == true
+    val isInPipMode = !isTv && mainActivity?.isInPipMode == true
+    val rootFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
 
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -423,7 +436,21 @@ fun PlayerScreen(
                 showHud = true
                 hudInteractionTick++
             }
+            isTv && showHud -> {
+                showHud = false
+            }
             else -> onBack()
+        }
+    }
+
+    // Keep TV remote focus anchored cleanly between root (HUD hidden) and Play/Pause (HUD shown)
+    LaunchedEffect(isTv, showHud, drawerTab, playerError) {
+        if (isTv && drawerTab == null && playerError == null) {
+            if (showHud) {
+                runCatching { playPauseFocusRequester.requestFocus() }
+            } else {
+                runCatching { rootFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -516,14 +543,16 @@ fun PlayerScreen(
         }
     }
 
-    // Immersive landscape fullscreen + keep screen awake
-    DisposableEffect(activity, isLandscape, isInPipMode) {
+    // Immersive landscape fullscreen + keep screen awake (skip orientation/brightness overrides on TV)
+    DisposableEffect(activity, isLandscape, isInPipMode, isTv) {
         val win = activity?.window
         if (activity != null && win != null && !isInPipMode) {
-            activity.requestedOrientation = if (isLandscape) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (!isTv) {
+                activity.requestedOrientation = if (isLandscape) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
             }
             win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val controller = WindowCompat.getInsetsController(win, win.decorView)
@@ -534,15 +563,17 @@ fun PlayerScreen(
         onDispose {}
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(isTv) {
         onDispose {
             val win = activity?.window
             if (activity != null && win != null) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (!isTv) {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    val lp = win.attributes
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    win.attributes = lp
+                }
                 win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                val lp = win.attributes
-                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                win.attributes = lp
                 val controller = WindowCompat.getInsetsController(win, win.decorView)
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
@@ -820,6 +851,11 @@ fun PlayerScreen(
                         exoPlayer.pause()
                         sleepOption = SleepTimerOption.OFF
                     }
+                    if (isTv) {
+                        scope.launch(Dispatchers.IO) {
+                            TvWatchNextManager.removeFromWatchNext(context, initialItem.id)
+                        }
+                    }
                 }
             }
 
@@ -1034,6 +1070,9 @@ fun PlayerScreen(
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             scope.launch(Dispatchers.IO) {
+                if (isTv && finalDur > 0L && finalPos.toDouble() / finalDur.toDouble() >= 0.92) {
+                    TvWatchNextManager.removeFromWatchNext(context, initialItem.id)
+                }
                 if (isSmb) {
                     if (finalPos > 2000L) {
                         smbDb.updatePlaybackProgress(initialItem.id, finalPos, finalDur)
@@ -1075,10 +1114,118 @@ fun PlayerScreen(
         "$left  |  $mode"
     }
 
+    fun seekByDelta(deltaMs: Long) {
+        val target = (exoPlayer.currentPosition + deltaMs)
+            .coerceIn(0L, durationMs.coerceAtLeast(1L))
+        exoPlayer.seekTo(target)
+        positionMs = target
+        seekBadgeOnLeft = deltaMs < 0L
+        seekBadgeText = if (deltaMs < 0L) "-10s" else "+30s"
+        hudInteractionTick++
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                    Key.MediaPlayPause, Key.Spacebar -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        showHud = true
+                        hudInteractionTick++
+                        true
+                    }
+                    Key.MediaPlay -> {
+                        exoPlayer.play()
+                        showHud = true
+                        hudInteractionTick++
+                        true
+                    }
+                    Key.MediaPause -> {
+                        exoPlayer.pause()
+                        showHud = true
+                        hudInteractionTick++
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        seekByDelta(-10_000L)
+                        true
+                    }
+                    Key.MediaFastForward -> {
+                        seekByDelta(30_000L)
+                        true
+                    }
+                    Key.MediaNext -> {
+                        val next = nextEpisode
+                        if (next != null && onPlayNext != null) {
+                            onPlayNext(next)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.Menu, Key.Info -> {
+                        if (drawerTab == null) {
+                            showHud = true
+                            hudInteractionTick++
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter -> {
+                        if (!showHud && drawerTab == null && playerError == null) {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            showHud = true
+                            hudInteractionTick++
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionLeft -> {
+                        if (!showHud && drawerTab == null && playerError == null) {
+                            seekByDelta(-10_000L)
+                            true
+                        } else {
+                            hudInteractionTick++
+                            false
+                        }
+                    }
+                    Key.DirectionRight -> {
+                        if (!showHud && drawerTab == null && playerError == null) {
+                            seekByDelta(30_000L)
+                            true
+                        } else {
+                            hudInteractionTick++
+                            false
+                        }
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        if (!showHud && drawerTab == null && playerError == null) {
+                            showHud = true
+                            hudInteractionTick++
+                            true
+                        } else {
+                            hudInteractionTick++
+                            false
+                        }
+                    }
+                    Key.Escape -> {
+                        when {
+                            drawerTab != null -> drawerTab = null
+                            isTv && showHud -> showHud = false
+                            else -> onBack()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
     ) {
         // Video Surface
         AndroidView(
@@ -1099,8 +1246,8 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Fullscreen Gesture Layer (Tap HUD, Double-Tap -10s / +30s, Left Brightness / Right Volume Swipes)
-        if (!isInPipMode) {
+        // Fullscreen Touch Gesture Layer (phones & tablets only; TV uses hardware remote D-pad)
+        if (!isInPipMode && !isTv) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1216,9 +1363,9 @@ fun PlayerScreen(
             }
         }
 
-        // Left-Edge Vertical Brightness Pill (shown on left swipe)
+        // Left-Edge Vertical Brightness Pill (shown on mobile left swipe)
         AnimatedVisibility(
-            visible = showBrightnessPill && !isInPipMode && !isLocked,
+            visible = !isTv && showBrightnessPill && !isInPipMode && !isLocked,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -1232,9 +1379,9 @@ fun PlayerScreen(
             )
         }
 
-        // Right-Edge Vertical Volume Pill (shown on right swipe OR while HUD is open)
+        // Right-Edge Vertical Volume Pill (mobile touch devices only; TV uses physical TV remote volume)
         AnimatedVisibility(
-            visible = (showVolumePill || (showHud && !isLocked && drawerTab == null)) && !isInPipMode && playerError == null,
+            visible = !isTv && (showVolumePill || (showHud && !isLocked && drawerTab == null)) && !isInPipMode && playerError == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -1411,29 +1558,31 @@ fun PlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MinimalHudIconButton(
-                                icon = Icons.Default.Lock,
-                                contentDescription = "Lock screen",
-                                onClick = {
-                                    isLocked = true
-                                    hudInteractionTick++
-                                }
-                            )
-                            MinimalHudIconButton(
-                                icon = Icons.Default.ScreenRotation,
-                                contentDescription = "Rotate orientation",
-                                onClick = {
-                                    isLandscape = !isLandscape
-                                    hudInteractionTick++
-                                }
-                            )
-                            MinimalHudIconButton(
-                                icon = Icons.Default.PictureInPictureAlt,
-                                contentDescription = "Picture-in-Picture",
-                                onClick = {
-                                    mainActivity?.enterPlayerPipMode(videoWidth, videoHeight)
-                                }
-                            )
+                            if (!isTv) {
+                                MinimalHudIconButton(
+                                    icon = Icons.Default.Lock,
+                                    contentDescription = "Lock screen",
+                                    onClick = {
+                                        isLocked = true
+                                        hudInteractionTick++
+                                    }
+                                )
+                                MinimalHudIconButton(
+                                    icon = Icons.Default.ScreenRotation,
+                                    contentDescription = "Rotate orientation",
+                                    onClick = {
+                                        isLandscape = !isLandscape
+                                        hudInteractionTick++
+                                    }
+                                )
+                                MinimalHudIconButton(
+                                    icon = Icons.Default.PictureInPictureAlt,
+                                    contentDescription = "Picture-in-Picture",
+                                    onClick = {
+                                        mainActivity?.enterPlayerPipMode(videoWidth, videoHeight)
+                                    }
+                                )
+                            }
                             MinimalHudIconButton(
                                 icon = Icons.Default.Fullscreen,
                                 contentDescription = "Aspect ratio $currentResizeLabel",
@@ -1470,6 +1619,7 @@ fun PlayerScreen(
                             contentDescription = if (isPlaying) "Pause" else "Play",
                             iconSize = 54.dp,
                             hitSize = 72.dp,
+                            modifier = Modifier.focusRequester(playPauseFocusRequester),
                             onClick = {
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                 hudInteractionTick++
@@ -1791,7 +1941,11 @@ fun PlayerScreen(
                                             .weight(1f)
                                             .clip(RoundedCornerShape(9.dp))
                                             .background(if (selected) CinemaAmber else Color.Transparent)
-                                            .clickable { trackSubTab = idx }
+                                            .bouncyClickable(
+                                                scaleDown = 0.96f,
+                                                focusShape = RoundedCornerShape(9.dp),
+                                                focusScale = 1.02f
+                                            ) { trackSubTab = idx }
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1967,7 +2121,11 @@ fun PlayerScreen(
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(CarbonElevated.copy(alpha = 0.65f))
-                                                    .clickable {
+                                                    .bouncyClickable(
+                                                        scaleDown = 0.97f,
+                                                        focusShape = RoundedCornerShape(12.dp),
+                                                        focusScale = 1.02f
+                                                    ) {
                                                         val target = ch.startSeconds * 1000L
                                                         exoPlayer.seekTo(target)
                                                         positionMs = target
@@ -2079,13 +2237,19 @@ private fun MinimalHudIconButton(
     tint: Color = Color.White,
     iconSize: Dp = 23.dp,
     hitSize: Dp = 40.dp,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(hitSize)
             .clip(RoundedCornerShape(10.dp))
-            .bouncyClickable(scaleDown = 0.88f, onClick = onClick),
+            .bouncyClickable(
+                scaleDown = 0.88f,
+                focusShape = RoundedCornerShape(10.dp),
+                focusScale = 1.1f,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -2330,7 +2494,12 @@ private fun DrawerOptionRow(
                 color = if (selected) CinemaAmber.copy(alpha = 0.45f) else Color.Transparent,
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(onClick = onClick)
+            .bouncyClickable(
+                scaleDown = 0.97f,
+                focusShape = RoundedCornerShape(12.dp),
+                focusScale = 1.02f,
+                onClick = onClick
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween

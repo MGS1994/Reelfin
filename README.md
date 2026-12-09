@@ -5,10 +5,10 @@
 [![Latest Release](https://img.shields.io/github/v/release/MGS1994/Reelfin?style=flat-square&color=f59e0b&label=Release)](https://github.com/MGS1994/Reelfin/releases/latest)
 [![Android APK Build](https://img.shields.io/github/actions/workflow/status/MGS1994/Reelfin/build-android-apk.yml?branch=main&style=flat-square&label=Android%20APK)](https://github.com/MGS1994/Reelfin/actions/workflows/build-android-apk.yml)
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20%7C%20Kotlin%20%7C%20Media3-3ddc84?style=flat-square&logo=android&logoColor=white)
-![Web PWA](https://img.shields.io/badge/Web%20%2F%20PWA-React%20%7C%20Tailwind%20%7C%20HLS.js-38bdf8?style=flat-square&logo=react&logoColor=white)
+![Android TV & Google TV](https://img.shields.io/badge/Android%20TV%20%26%20Google%20TV-Leanback%20%7C%20Play%20Next-f59e0b?style=flat-square&logo=android&logoColor=white)
 
 <!-- AUTO_DESCRIPTION_START -->
-A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.8.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
+A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.8.0**) built natively for **Android, Android TV & Google TV** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3).
 <!-- AUTO_DESCRIPTION_END -->
 
 ---
@@ -59,24 +59,21 @@ You can switch modes or add/remove sources anytime from the top-right **Account 
 
 ## Features
 
-### Native Android App (`android-app/`)
+### Native Android, Android TV & Google TV App (`android-app/`)
+- **Single Universal APK (Phones, Tablets, Android TV & Google TV)** — Automatically adapts between a floating glass bottom dock on phones and a 10-foot **left navigation rail** with Cinema Amber D-pad focus rings on TVs.
+- **Native Android TV & Google TV Experience** — Dedicated 16:9 TV launcher banner, **Quick Connect** default Jellyfin sign-in on TV (no remote typing), full hardware TV remote player controls (`OK`/Play-Pause, `Left`/`Right` `-10s`/`+30s` seek, `Up`/`Down` HUD & drawers, `Next` episode), and automatic **Google TV Play Next** home screen row sync with deep-link playback.
 - **Dual-Source Setup (Jellyfin, SMB, or Both)** — First-launch 3-option mode picker to use **Jellyfin**, **Nova-style SMB2/SMB3 Network Shares**, or **Both** unified in one library (switchable anytime in Settings).
 - **Nova-Style SMB2/SMB3 Player & Zero-Key Scraper** — Automatic local Wi-Fi network scan (NSD + LAN port-445) & manual share setup, raw folder browser, recursive folder indexing with automatic zero-API-key online poster/backdrop/cast/episode scraping (**Cinemeta**, **TVMaze**, **IMDb Suggest**, **Wikipedia**) + local `.nfo`/artwork fallback, automatic launch backfill for missing posters, key-free **Fix Match**, auto-loaded `.srt`/`.ass`/`.ssa`/`.vtt` subtitles from SMB folders, and local SQLite resume/watched tracking.
-- **Modern Fluid Cinema UI & Rich Media Badges** — True edge-to-edge transparent system bars, swipeable full-bleed hero carousel, floating translucent glass bottom dock, crisp **4K / 1080p**, **Dolby Vision / HDR10+ / HDR10 / HLG**, and **Dolby Atmos / Dolby Digital+ / TrueHD / DTS-HD MA** badges on both Movies and Series, spring press physics, and 150 MB Coil disk/memory artwork cache.
-- **In-App Automatic Updates** — Automatically checks GitHub Releases on launch (and on-demand in Settings), downloads the latest R8-minified APK with live progress inside the app, and launches Android's native installer directly.
+- **Modern Fluid Cinema UI & Rich Media Badges** — True edge-to-edge transparent system bars, swipeable full-bleed hero carousel, crisp **4K / 1080p**, **Dolby Vision / HDR10+ / HDR10 / HLG**, and **Dolby Atmos / Dolby Digital+ / TrueHD / DTS-HD MA** badges on Movies, Series, and Episode rows, spring press/focus physics, and 150 MB Coil disk/memory artwork cache.
+- **In-App Automatic Updates** — Automatically checks GitHub Releases on launch (and on-demand in Settings), verifies APK signature compatibility, downloads the latest R8-minified APK with live progress inside the app, and launches Android's native installer directly.
 - **Persistent Encrypted Login & Credentials** — Jellyfin tokens and SMB passwords stay securely stored across restarts via `EncryptedSharedPreferences`.
 - **All-Codec Cinema Player (Media3 ExoPlayer + Jellyfin FFmpeg)**
   - Hardware acceleration + bundled FFmpeg decoder fallback (with automatic decoder-error recovery & manual FFmpeg priority toggle) for AC3, E-AC3, Atmos, DTS, DTS-HD, TrueHD, FLAC, Opus, Vorbis, HEVC, Dolby Vision, VP9, and AV1
   - Resilient seekable SMB2/SMB3 streaming (1 MB read-ahead buffer + transparent auto-reconnect + tuned 60s high-bitrate buffering) and Jellyfin Direct Play + automatic HLS transcode fallback
   - Instant zero-rebuffer embedded MKV/MP4 audio & subtitle track switching plus external WebVTT / SRT / ASS subtitles
-  - Minimalist immersive landscape cinema HUD featuring **transparent movie/show title logos**, floating **`-10s` / Play / `+30s`** transport controls, **vertical side Volume & Brightness slider pills**, Cinema Amber vertical-thumb scrubber, **Sleep Timer**, **Picture-in-Picture (PiP)**, live **`4K | DIRECT`** quality badge, unified **Audio & Subtitles** drawer, **Media Info** panel, **Lock**, **Rotate**, **Fit / Zoom / Fill**, and **Up Next** card.
-- **Library Browsing** — Continue Watching, Next Up, Movies, Series with Season/Episode picker & Cast & Crew, Genre filters, My List (Favorites), Watched sync, and instant Search.
+  - Minimalist immersive landscape cinema HUD featuring **transparent movie/show title logos**, floating **`-10s` / Play / `+30s`** transport controls, **vertical side Volume & Brightness slider pills** (touch), Cinema Amber vertical-thumb scrubber, **Sleep Timer**, **Picture-in-Picture (PiP)**, live **`4K | DIRECT`** quality badge, unified **Audio & Subtitles** drawer, **Media Info** panel, **Lock**, **Rotate**, **Fit / Zoom / Fill**, and **Up Next** card.
+- **Library Browsing** — Continue Watching, Next Up, Movies, Series with Season 1 default & Episode badges, Cast & Crew, Genre filters, My List (Favorites), Watched sync, and instant Search.
 - **Local LAN Support** — Connects directly to `http://192.168.x.x` Jellyfin servers and SMB shares on home Wi-Fi as well as `https://` remote servers.
-
-### Web & PWA Client (`src/`)
-- Installable Progressive Web App with offline UI caching and mobile bottom navigation.
-- Direct Play & adaptive HLS (`hls.js`) cinema video player with keyboard shortcuts (`Space`, `J`/`L`, `←`/`→`, `F`, `M`, `C`).
-- Built-in **Open Cinema Archive** showcase mode for instant playback before connecting your own Jellyfin server.
 
 ---
 
@@ -94,22 +91,15 @@ Every push to `main` automatically runs `.github/workflows/build-android-apk.yml
 
 ## Build Locally
 
-### Android Studio
+### Android Studio (Phone, Android TV & Google TV)
 1. Open the `android-app/` folder in **Android Studio** (Ladybug / Meerkat or newer).
 2. Wait for Gradle to sync (Android SDK 35, JDK 17).
-3. Click **Run** or choose **Build → Build APK(s)**.
-
-### Web / PWA Client
-```bash
-npm install
-npm run dev
-```
-Open `http://localhost:3000` in your browser, or run `npm run build` for a production build.
+3. Select a Phone, Android TV, or Google TV emulator/device and click **Run** or **Build → Build APK(s)**.
 
 ---
 
 ## Privacy & Security
 
 - **Direct Local & Server Connections**: ReelFin communicates **directly** with your Jellyfin server and local LAN SMB shares—no third-party proxy, cloud relay, or telemetry servers are used.
-- **Encrypted On-Device Credentials**: On Android, Jellyfin session tokens and SMB share passwords are stored locally using `EncryptedSharedPreferences`. On the web client, session tokens remain in browser memory for the active tab.
+- **Encrypted On-Device Credentials**: Jellyfin session tokens and SMB share passwords are stored locally using `EncryptedSharedPreferences`.
 - **Local SMB Catalog & Zero-Key Public Metadata Lookups**: Scraped SMB metadata, cached folder artwork, and SMB resume/watched progress are stored solely in an on-device SQLite database. For SMB titles without local `.nfo`/poster files, ReelFin queries public read-only catalog endpoints (Cinemeta, TVMaze, IMDb Suggest, and Wikipedia) using only the parsed movie or series title—no API keys or accounts required.

@@ -140,19 +140,19 @@ const latestHighlight =
     ? commits[0].subject.replace(/\s+/g, ' ').slice(0, 120)
     : 'Modern fluid cinema UI & Media3 all-codec FFmpeg playback';
 
-const repoDescription = `ReelFin ${tagName} — Modern Jellyfin & Nova-style SMB2/SMB3 Android & Web cinema client with all-codec FFmpeg playback`;
+const repoDescription = `ReelFin ${tagName} — Modern Jellyfin & Nova-style SMB2/SMB3 cinema client for Android, Android TV & Google TV`;
 
 const releaseNotesLines = [
   `## ReelFin ${tagName}`,
   '',
-  `A modern, fluid **Jellyfin** & **Nova-style SMB2/SMB3** cinema streaming client for Android & Web featuring hardware + FFmpeg all-codec playback (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, HEVC, VP9, AV1), automatic zero-key poster/metadata scraping + local NFO fallback, auto-loaded SMB subtitles, and persistent encrypted credentials.`,
+  `A modern, fluid **Jellyfin** & **Nova-style SMB2/SMB3** cinema streaming client for **Android, Android TV & Google TV** featuring hardware + FFmpeg all-codec playback (AC3, E-AC3, Atmos, DTS, TrueHD, FLAC, Opus, HEVC, Dolby Vision, VP9, AV1), 10-foot TV UI with D-pad navigation & Google TV Play Next sync, automatic zero-key poster/metadata scraping + local NFO fallback, auto-loaded SMB subtitles, and persistent encrypted credentials.`,
   '',
   `### What's Changed`,
   ...bulletLines,
   '',
-  `### Android APK Download & Upgrade`,
-  `- Download **\`${apkName}\`** from the **Assets** section below.`,
-  `- Tap the APK on your Android device to install or upgrade directly over your existing ReelFin install (your saved Jellyfin login, SMB shares, and watch progress stay intact).`,
+  `### Universal Android & Android TV / Google TV APK`,
+  `- Download **\`${apkName}\`** from the **Assets** section below (works on Android phones, tablets, Android TV, and Google TV).`,
+  `- Install directly or update right inside ReelFin via **Check for Updates** (your saved Jellyfin login, SMB shares, and watch progress stay intact).`,
 ];
 
 if (latestTag) {
@@ -177,13 +177,13 @@ updatedReadme = replaceMarkerBlock(
 updatedReadme = replaceMarkerBlock(
   updatedReadme,
   'AUTO_DESCRIPTION',
-  `A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**${tagName}**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).`
+  `A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**${tagName}**) built natively for **Android, Android TV & Google TV** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3).`
 );
 
 updatedReadme = replaceMarkerBlock(
   updatedReadme,
   'AUTO_DOWNLOAD',
-  `- **Latest Android APK (${tagName})**: [Download ${apkName}](https://github.com/${repoSlug}/releases/download/${tagName}/${apkName})\n- **All Releases & History**: [View GitHub Releases](https://github.com/${repoSlug}/releases)`
+  `- **Latest Universal APK (${tagName})**: [Download ${apkName}](https://github.com/${repoSlug}/releases/download/${tagName}/${apkName}) _(Android Phones, Tablets, Android TV & Google TV)_\n- **All Releases & History**: [View GitHub Releases](https://github.com/${repoSlug}/releases)`
 );
 
 const readmeNotesSnippet = [
@@ -232,22 +232,10 @@ if (!isDryRun) {
   fs.writeFileSync(readmePath, updatedReadme, 'utf8');
   fs.writeFileSync(changelogPath, updatedChangelog, 'utf8');
 
-  // Keep package.json & web client version synced to the released version
+  // Keep package.json version synced to the released version
   if (pkgJson.version !== nextVersion) {
     pkgJson.version = nextVersion;
     fs.writeFileSync(pkgPath, `${JSON.stringify(pkgJson, null, 2)}\n`, 'utf8');
-  }
-
-  const webApiPath = path.join(rootDir, 'src', 'services', 'jellyfinApi.ts');
-  if (fs.existsSync(webApiPath)) {
-    const webApiSrc = fs.readFileSync(webApiPath, 'utf8');
-    const updatedWebApi = webApiSrc.replace(
-      /const CLIENT_VERSION = '[^']+';/,
-      `const CLIENT_VERSION = '${nextVersion}';`
-    );
-    if (updatedWebApi !== webApiSrc) {
-      fs.writeFileSync(webApiPath, updatedWebApi, 'utf8');
-    }
   }
 }
 

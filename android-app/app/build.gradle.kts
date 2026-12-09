@@ -139,5 +139,8 @@ dependencies {
     // High-performance image loading & disk/memory caching
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // Android TV & Google TV Play Next / Watch Next home screen channel provider
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

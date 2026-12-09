@@ -1,6 +1,7 @@
 package com.reelfin.android
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -10,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +19,8 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.reelfin.android.tv.LocalIsTv
+import com.reelfin.android.tv.isAndroidTvDevice
 import com.reelfin.android.ui.ReelFinApp
 import com.reelfin.android.ui.theme.ReelFinTheme
 
@@ -25,12 +29,18 @@ class MainActivity : ComponentActivity() {
     var isInPipMode by mutableStateOf(false)
         private set
 
+    var pendingDeepLinkItemId by mutableStateOf<String?>(null)
+        private set
+
     var isPlayerActiveForPip: Boolean = false
     var activeVideoWidth: Int = 16
     var activeVideoHeight: Int = 9
+    private var isTvDevice: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isTvDevice = isAndroidTvDevice(applicationContext)
+        extractPlayDeepLink(intent)
 
         // True edge-to-edge transparent dark system bars for modern immersive hero artwork
         enableEdgeToEdge(
@@ -58,13 +68,36 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             ReelFinTheme {
-                ReelFinApp()
+                CompositionLocalProvider(LocalIsTv provides isTvDevice) {
+                    ReelFinApp(
+                        deepLinkPlayItemId = pendingDeepLinkItemId,
+                        onConsumeDeepLink = { pendingDeepLinkItemId = null }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPlayDeepLink(intent)
+    }
+
+    private fun extractPlayDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("reelfin", ignoreCase = true) &&
+            data.host.equals("play", ignoreCase = true)
+        ) {
+            val id = data.getQueryParameter("id")?.takeIf { it.isNotBlank() }
+            if (id != null) {
+                pendingDeepLinkItemId = id
             }
         }
     }
 
     fun enterPlayerPipMode(videoWidth: Int = activeVideoWidth, videoHeight: Int = activeVideoHeight) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (isTvDevice || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         runCatching {
             val safeW = if (videoWidth > 0) videoWidth else 16
             val safeH = if (videoHeight > 0) videoHeight else 9
@@ -84,7 +117,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (isPlayerActiveForPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (!isTvDevice && isPlayerActiveForPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             enterPlayerPipMode()
         }
     }

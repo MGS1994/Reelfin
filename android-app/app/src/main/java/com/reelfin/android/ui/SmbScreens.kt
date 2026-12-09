@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -84,6 +85,7 @@ import com.reelfin.android.smb.SmbClientManager
 import com.reelfin.android.smb.SmbNetworkScanner
 import com.reelfin.android.smb.SmbRemoteEntry
 import com.reelfin.android.smb.SmbScrapeProgress
+import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -101,6 +103,7 @@ import kotlinx.coroutines.launch
 fun SourceModeOnboardingScreen(
     onSelectMode: (AppSourceMode) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -114,7 +117,9 @@ fun SourceModeOnboardingScreen(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .widthIn(max = if (isTv) 580.dp else 640.dp)
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center
         ) {
@@ -186,7 +191,12 @@ private fun SourceOptionCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .bouncyClickable(scaleDown = 0.97f, onClick = onClick)
+            .bouncyClickable(
+                scaleDown = 0.97f,
+                focusShape = RoundedCornerShape(18.dp),
+                focusScale = 1.025f,
+                onClick = onClick
+            )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
@@ -247,6 +257,8 @@ fun SmbFoldersAndManagerScreen(
     onOpenSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val isTv = LocalIsTv.current
+    val horizontalPad = if (isTv) 32.dp else 20.dp
     val scope = rememberCoroutineScope()
 
     var activeShare by remember { mutableStateOf<SmbShareConfig?>(null) }
@@ -287,7 +299,7 @@ fun SmbFoldersAndManagerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = horizontalPad, vertical = if (isTv) 18.dp else 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -418,7 +430,12 @@ fun SmbFoldersAndManagerScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+                    contentPadding = PaddingValues(
+                        start = horizontalPad,
+                        end = horizontalPad,
+                        top = 8.dp,
+                        bottom = if (isTv) 36.dp else 112.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val visibleEntries = dirEntries.filter { it.isDirectory || it.isVideo }
@@ -517,7 +534,12 @@ fun SmbFoldersAndManagerScreen(
             // Root SMB Manager: Saved Shares + LAN Discovery + Indexed Folders
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = if (isSetupFlow) 24.dp else 112.dp),
+                contentPadding = PaddingValues(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = 6.dp,
+                    bottom = if (isSetupFlow || isTv) 32.dp else 112.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // LAN Discovery Card
@@ -579,7 +601,11 @@ fun SmbFoldersAndManagerScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(CarbonElevated)
-                                            .clickable {
+                                            .bouncyClickable(
+                                                scaleDown = 0.97f,
+                                                focusShape = RoundedCornerShape(10.dp),
+                                                focusScale = 1.02f
+                                            ) {
                                                 prefillHost = host.ip
                                                 showAddShareDialog = true
                                             }
@@ -816,7 +842,11 @@ fun SmbFoldersAndManagerScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .bouncyClickable(
+                                    scaleDown = 0.97f,
+                                    focusShape = RoundedCornerShape(12.dp),
+                                    focusScale = 1.02f
+                                ) {
                                     onIndexAndScrapeFolder(activeShare!!, indexTargetPath!!, kind)
                                     indexTargetPath = null
                                 }
