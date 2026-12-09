@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.14.0 (2026-12-09)
+
+- docs: update README files and application metadata (`ea31691`)
+
 ## v0.13.0 (2026-12-09)
 
 - test(player): update chapter name in SegmentResolverTest (`ca61484`)
