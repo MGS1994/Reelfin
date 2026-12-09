@@ -31,6 +31,7 @@ data class SmbShareConfig(
 )
 
 data class PlaybackPreferences(
+    val directPlayOnly: Boolean = false,
     val preferredAudioLanguage: String = "auto",
     val preferredSubtitleLanguage: String = "off",
     val autoPlayNextEpisode: Boolean = true,

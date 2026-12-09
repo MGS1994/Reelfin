@@ -12,6 +12,7 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 interface JellyfinService {
@@ -155,6 +156,14 @@ interface JellyfinService {
         @Path("itemId") itemId: String
     )
 
+    @POST("Items/{itemId}/PlaybackInfo")
+    suspend fun getPlaybackInfo(
+        @Header("Authorization") authHeader: String,
+        @Path("itemId") itemId: String,
+        @Query("UserId") userId: String,
+        @Body body: PlaybackInfoRequest
+    ): PlaybackInfoResponse
+
     @POST("Sessions/Playing")
     suspend fun reportPlaybackStart(
         @Header("Authorization") authHeader: String,
@@ -173,6 +182,13 @@ interface JellyfinService {
         @Body payload: PlaybackProgressPayload
     )
 }
+
+data class ResolvedJellyfinStream(
+    val url: String,
+    val playSessionId: String?,
+    val mediaSourceId: String,
+    val isTranscoded: Boolean
+)
 
 object JellyfinClient {
     fun normalizeUrl(raw: String): String {
@@ -242,23 +258,152 @@ object JellyfinClient {
         }
     }
 
+    fun httpHeaders(session: ServerSession): Map<String, String> = mapOf(
+        "Authorization" to authHeader(session.deviceId, session.accessToken),
+        "X-Emby-Token" to session.accessToken
+    )
+
+    fun resolveServerPath(session: ServerSession, rawPathOrUrl: String): String {
+        val base = session.serverUrl.trimEnd('/')
+        val full = when {
+            rawPathOrUrl.startsWith("http://", ignoreCase = true) ||
+                rawPathOrUrl.startsWith("https://", ignoreCase = true) -> rawPathOrUrl
+            rawPathOrUrl.startsWith("/") -> "$base$rawPathOrUrl"
+            else -> "$base/$rawPathOrUrl"
+        }
+        return if (full.contains("api_key=", ignoreCase = true)) {
+            full
+        } else {
+            val sep = if (full.contains("?")) "&" else "?"
+            "$full${sep}api_key=${Uri.encode(session.accessToken)}"
+        }
+    }
+
     fun directStreamUrl(session: ServerSession, item: JellyfinItem): String {
-        val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
+        val source = item.primaryMediaSource
+        val sourceId = Uri.encode(source?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
-        return "${session.serverUrl}/Videos/${item.id}/stream?static=true&MediaSourceId=$sourceId&api_key=$encodedToken"
+        val encodedDevice = Uri.encode(session.deviceId)
+        val rawContainer = source?.container
+            ?.substringBefore(',')
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.matches(Regex("^[a-z0-9]{2,6}$")) }
+        val streamSegment = if (rawContainer != null) "stream.$rawContainer" else "stream"
+        return "${session.serverUrl}/Videos/${item.id}/$streamSegment?static=true&MediaSourceId=$sourceId&DeviceId=$encodedDevice&api_key=$encodedToken"
+    }
+
+    fun itemDownloadUrl(session: ServerSession, item: JellyfinItem): String {
+        val encodedToken = Uri.encode(session.accessToken)
+        return "${session.serverUrl}/Items/${item.id}/Download?api_key=$encodedToken"
     }
 
     fun hlsStreamUrl(
         session: ServerSession,
         item: JellyfinItem,
         maxBitrate: Int = 14_000_000,
-        audioStreamIndex: Int? = null
+        audioStreamIndex: Int? = null,
+        playSessionId: String = UUID.randomUUID().toString().replace("-", "")
     ): String {
         val sourceId = Uri.encode(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = Uri.encode(session.accessToken)
         val encodedDevice = Uri.encode(session.deviceId)
         val audioParam = if (audioStreamIndex != null) "&AudioStreamIndex=$audioStreamIndex" else ""
-        return "${session.serverUrl}/Videos/${item.id}/master.m3u8?MediaSourceId=$sourceId&VideoCodec=hevc,h264,vp9,av1&AudioCodec=aac,mp3,opus&TranscodingMaxAudioChannels=6&SegmentContainer=mp4&MaxStreamingBitrate=$maxBitrate&DeviceId=$encodedDevice$audioParam&api_key=$encodedToken"
+        return "${session.serverUrl}/Videos/${item.id}/master.m3u8?MediaSourceId=$sourceId&PlaySessionId=$playSessionId&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=6&SegmentContainer=ts&VideoBitrate=$maxBitrate&AudioBitrate=384000&DeviceId=$encodedDevice$audioParam&api_key=$encodedToken"
+    }
+
+    /**
+     * Negotiates an official Jellyfin HLS transcoding session via POST /Items/{itemId}/PlaybackInfo
+     * so Jellyfin 10.9/10.10/10.11 returns a validated PlaySessionId and server-built TranscodingUrl.
+     */
+    suspend fun requestHlsPlayback(
+        session: ServerSession,
+        item: JellyfinItem,
+        maxBitrate: Int = 14_000_000,
+        audioStreamIndex: Int? = null
+    ): ResolvedJellyfinStream {
+        val preferredSourceId = item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id
+        val fallbackSessionId = UUID.randomUUID().toString().replace("-", "")
+        val service = createService(session.serverUrl)
+        val auth = authHeader(session.deviceId, session.accessToken)
+
+        val request = PlaybackInfoRequest(
+            userId = session.userId,
+            maxStreamingBitrate = maxBitrate,
+            mediaSourceId = preferredSourceId,
+            audioStreamIndex = audioStreamIndex,
+            enableDirectPlay = false,
+            enableDirectStream = false,
+            enableTranscoding = true,
+            allowVideoStreamCopy = true,
+            allowAudioStreamCopy = true,
+            autoOpenLiveStream = false,
+            deviceProfile = DeviceProfileRequest(
+                name = "ReelFin Android",
+                maxStreamingBitrate = maxBitrate,
+                maxStaticBitrate = maxBitrate,
+                directPlayProfiles = emptyList(),
+                transcodingProfiles = listOf(
+                    TranscodingProfileRequest(
+                        container = "ts",
+                        type = "Video",
+                        videoCodec = "h264,hevc",
+                        audioCodec = "aac,mp3",
+                        protocol = "hls",
+                        context = "Streaming",
+                        maxAudioChannels = "6",
+                        minSegments = 1,
+                        breakOnNonKeyFrames = true
+                    ),
+                    TranscodingProfileRequest(
+                        container = "mp4",
+                        type = "Video",
+                        videoCodec = "h264,hevc",
+                        audioCodec = "aac",
+                        protocol = "hls",
+                        context = "Streaming",
+                        maxAudioChannels = "6",
+                        minSegments = 1,
+                        breakOnNonKeyFrames = true
+                    )
+                ),
+                subtitleProfiles = listOf(
+                    SubtitleProfileRequest(format = "vtt", method = "External"),
+                    SubtitleProfileRequest(format = "srt", method = "External"),
+                    SubtitleProfileRequest(format = "ass", method = "External"),
+                    SubtitleProfileRequest(format = "ssa", method = "External")
+                )
+            )
+        )
+
+        val negotiated = runCatching {
+            service.getPlaybackInfo(auth, item.id, session.userId, request)
+        }.getOrNull()
+
+        val matchedSource = negotiated?.mediaSources?.firstOrNull { it.id == preferredSourceId }
+            ?: negotiated?.mediaSources?.firstOrNull()
+        val transcodingPath = matchedSource?.transcodingUrl?.takeIf { it.isNotBlank() }
+        val resolvedSourceId = matchedSource?.id?.takeIf { it.isNotBlank() } ?: preferredSourceId
+        val resolvedSessionId = negotiated?.playSessionId?.takeIf { it.isNotBlank() } ?: fallbackSessionId
+
+        val resolvedUrl = if (transcodingPath != null) {
+            resolveServerPath(session, transcodingPath)
+        } else {
+            hlsStreamUrl(
+                session = session,
+                item = item,
+                maxBitrate = maxBitrate,
+                audioStreamIndex = audioStreamIndex,
+                playSessionId = resolvedSessionId
+            )
+        }
+
+        return ResolvedJellyfinStream(
+            url = resolvedUrl,
+            playSessionId = resolvedSessionId,
+            mediaSourceId = resolvedSourceId,
+            isTranscoded = true
+        )
     }
 
     fun subtitleVttUrl(

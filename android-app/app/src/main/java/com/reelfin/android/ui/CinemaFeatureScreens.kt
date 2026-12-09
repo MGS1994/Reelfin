@@ -723,8 +723,14 @@ fun DownloadActionButton(
                     )
                     Spacer(Modifier.width(8.dp))
                     val pct = ((record?.progressFraction ?: 0f) * 100f).toInt()
+                    val dlBytes = record?.downloadedBytes ?: 0L
+                    val progressLabel = when {
+                        pct > 0 -> "Downloading $pct% (${OfflineDownloadManager.formatBytes(dlBytes)}) · Cancel"
+                        dlBytes > 0L -> "Downloading ${OfflineDownloadManager.formatBytes(dlBytes)} · Cancel"
+                        else -> "Connecting..."
+                    }
                     Text(
-                        text = if (pct > 0) "Downloading $pct% · Tap to Cancel" else "Starting Download...",
+                        text = progressLabel,
                         color = CinemaAmber,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
@@ -828,6 +834,13 @@ fun PlaybackPreferencesDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                PrefToggleRow(
+                    title = "Direct Play Only (No Transcoding)",
+                    subtitle = "Stream original Jellyfin files directly with native & FFmpeg decoders",
+                    checked = prefs.directPlayOnly,
+                    onCheckedChange = { onUpdate(prefs.copy(directPlayOnly = it)) }
+                )
+
                 PrefSectionTitle("Default Audio Language")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(LanguageCatalog.audioOptions) { (code, label) ->

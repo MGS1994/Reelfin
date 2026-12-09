@@ -50,6 +50,12 @@ data class MediaSourceInfo(
     @SerializedName("Id") private val rawId: String? = null,
     @SerializedName("Bitrate") val bitrate: Long? = null,
     @SerializedName("Container") val container: String? = null,
+    @SerializedName("Size") val size: Long? = null,
+    @SerializedName("TranscodingUrl") val transcodingUrl: String? = null,
+    @SerializedName("DirectStreamUrl") val directStreamUrl: String? = null,
+    @SerializedName("SupportsDirectPlay") val supportsDirectPlay: Boolean = true,
+    @SerializedName("SupportsDirectStream") val supportsDirectStream: Boolean = true,
+    @SerializedName("SupportsTranscoding") val supportsTranscoding: Boolean = true,
     @SerializedName("MediaStreams") private val rawMediaStreams: List<MediaStreamInfo>? = null
 ) {
     val id: String get() = rawId.orEmpty()
@@ -70,9 +76,20 @@ data class MediaStreamInfo(
     @SerializedName("VideoRangeType") val videoRangeType: String? = null,
     @SerializedName("AudioSpatialFormat") val audioSpatialFormat: String? = null,
     @SerializedName("IsDefault") val isDefault: Boolean = false,
-    @SerializedName("IsTextSubtitleStream") val isTextSubtitleStream: Boolean = true
+    @SerializedName("IsExternal") val isExternal: Boolean = false,
+    @SerializedName("IsTextSubtitleStream") private val rawIsTextSubtitleStream: Boolean? = null
 ) {
     val type: String get() = rawType.orEmpty()
+
+    val isTextSubtitleStream: Boolean
+        get() {
+            val c = codec?.lowercase().orEmpty()
+            if (c in setOf("pgssub", "hdmv_pgs_subtitle", "dvdsub", "dvd_subtitle", "dvbsub", "dvb_subtitle", "xsub", "vobsub", "pgs")) {
+                return false
+            }
+            if (rawIsTextSubtitleStream != null) return rawIsTextSubtitleStream
+            return c in setOf("subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "tx3g", "ttml", "smi", "sami", "sub", "text")
+        }
 }
 
 data class ChapterInfo(
@@ -210,8 +227,70 @@ data class PlaybackProgressPayload(
     @SerializedName("PositionTicks") val positionTicks: Long,
     @SerializedName("IsPaused") val isPaused: Boolean,
     @SerializedName("PlayMethod") val playMethod: String = "DirectStream",
-    @SerializedName("CanSeek") val canSeek: Boolean = true
+    @SerializedName("CanSeek") val canSeek: Boolean = true,
+    @SerializedName("PlaySessionId") val playSessionId: String? = null
 )
+
+data class PlaybackInfoRequest(
+    @SerializedName("UserId") val userId: String,
+    @SerializedName("MaxStreamingBitrate") val maxStreamingBitrate: Int,
+    @SerializedName("MediaSourceId") val mediaSourceId: String? = null,
+    @SerializedName("AudioStreamIndex") val audioStreamIndex: Int? = null,
+    @SerializedName("SubtitleStreamIndex") val subtitleStreamIndex: Int? = null,
+    @SerializedName("EnableDirectPlay") val enableDirectPlay: Boolean = false,
+    @SerializedName("EnableDirectStream") val enableDirectStream: Boolean = false,
+    @SerializedName("EnableTranscoding") val enableTranscoding: Boolean = true,
+    @SerializedName("AllowVideoStreamCopy") val allowVideoStreamCopy: Boolean = true,
+    @SerializedName("AllowAudioStreamCopy") val allowAudioStreamCopy: Boolean = true,
+    @SerializedName("AutoOpenLiveStream") val autoOpenLiveStream: Boolean = false,
+    @SerializedName("DeviceProfile") val deviceProfile: DeviceProfileRequest
+)
+
+data class DeviceProfileRequest(
+    @SerializedName("Name") val name: String = "ReelFin Android",
+    @SerializedName("MaxStreamingBitrate") val maxStreamingBitrate: Int,
+    @SerializedName("MaxStaticBitrate") val maxStaticBitrate: Int = 140_000_000,
+    @SerializedName("DirectPlayProfiles") val directPlayProfiles: List<DirectPlayProfileRequest> = emptyList(),
+    @SerializedName("TranscodingProfiles") val transcodingProfiles: List<TranscodingProfileRequest> = emptyList(),
+    @SerializedName("SubtitleProfiles") val subtitleProfiles: List<SubtitleProfileRequest> = emptyList()
+)
+
+data class DirectPlayProfileRequest(
+    @SerializedName("Container") val container: String,
+    @SerializedName("Type") val type: String = "Video",
+    @SerializedName("VideoCodec") val videoCodec: String? = null,
+    @SerializedName("AudioCodec") val audioCodec: String? = null
+)
+
+data class TranscodingProfileRequest(
+    @SerializedName("Container") val container: String,
+    @SerializedName("Type") val type: String = "Video",
+    @SerializedName("VideoCodec") val videoCodec: String,
+    @SerializedName("AudioCodec") val audioCodec: String,
+    @SerializedName("Protocol") val protocol: String = "hls",
+    @SerializedName("Context") val context: String = "Streaming",
+    @SerializedName("MaxAudioChannels") val maxAudioChannels: String = "6",
+    @SerializedName("MinSegments") val minSegments: Int = 1,
+    @SerializedName("BreakOnNonKeyFrames") val breakOnNonKeyFrames: Boolean = true,
+    @SerializedName("SegmentLength") val segmentLength: Int = 6,
+    @SerializedName("EstimateContentLength") val estimateContentLength: Boolean = false,
+    @SerializedName("EnableMpegtsM2TsMode") val enableMpegtsM2TsMode: Boolean = false,
+    @SerializedName("TranscodeSeekInfo") val transcodeSeekInfo: String = "Auto",
+    @SerializedName("CopyTimestamps") val copyTimestamps: Boolean = false
+)
+
+data class SubtitleProfileRequest(
+    @SerializedName("Format") val format: String,
+    @SerializedName("Method") val method: String
+)
+
+data class PlaybackInfoResponse(
+    @SerializedName("MediaSources") private val rawMediaSources: List<MediaSourceInfo>? = null,
+    @SerializedName("PlaySessionId") val playSessionId: String? = null,
+    @SerializedName("ErrorCode") val errorCode: String? = null
+) {
+    val mediaSources: List<MediaSourceInfo> get() = rawMediaSources.orEmpty()
+}
 
 data class MediaSegmentsResponse(
     @SerializedName("Items") private val rawItems: List<MediaSegmentInfo>? = null
