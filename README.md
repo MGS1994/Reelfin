@@ -1,5 +1,5 @@
 <!-- AUTO_VERSION_START -->
-# ReelFin (v0.5.0)
+# ReelFin (v0.6.0)
 <!-- AUTO_VERSION_END -->
 
 [![Latest Release](https://img.shields.io/github/v/release/MGS1994/Reelfin?style=flat-square&color=f59e0b&label=Release)](https://github.com/MGS1994/Reelfin/releases/latest)
@@ -8,7 +8,7 @@
 ![Web PWA](https://img.shields.io/badge/Web%20%2F%20PWA-React%20%7C%20Tailwind%20%7C%20HLS.js-38bdf8?style=flat-square&logo=react&logoColor=white)
 
 <!-- AUTO_DESCRIPTION_START -->
-A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.5.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
+A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.6.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
 <!-- AUTO_DESCRIPTION_END -->
 
 ---
@@ -16,7 +16,7 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Quick Download
 
 <!-- AUTO_DOWNLOAD_START -->
-- **Latest Android APK (v0.5.0)**: [Download ReelFin-v0.5.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.5.0/ReelFin-v0.5.0.apk)
+- **Latest Android APK (v0.6.0)**: [Download ReelFin-v0.6.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.6.0/ReelFin-v0.6.0.apk)
 - **All Releases & History**: [View GitHub Releases](https://github.com/MGS1994/Reelfin/releases)
 <!-- AUTO_DOWNLOAD_END -->
 
@@ -25,10 +25,10 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Latest Release Notes
 
 <!-- AUTO_RELEASE_NOTES_START -->
-### v0.5.0 (2026-12-08)
-- feat(player): add picture-in-picture and transparent title logos (`7d8f0f6`)
+### v0.6.0 (2026-12-09)
+- feat(updater): add in-app GitHub releases auto-updater and R8 rules (`ab4c195`)
 
-_Latest update: feat(player): add picture-in-picture and transparent title logos. See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_Latest update: feat(updater): add in-app GitHub releases auto-updater and R8 rules. See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---

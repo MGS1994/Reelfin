@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.6.0 (2026-12-09)
+
+- feat(updater): add in-app GitHub releases auto-updater and R8 rules (`ab4c195`)
+
 ## v0.5.0 (2026-12-08)
 
 - feat(player): add picture-in-picture and transparent title logos (`7d8f0f6`)
