@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.9.0 (2026-12-09)
+
+- feat(tv): add native Android TV and Google TV support (`1eadc5d`)
+
 ## v0.8.0 (2026-12-09)
 
 - feat(ci/cd): add robust APK release signing and signature verification (`67dcea4`)
