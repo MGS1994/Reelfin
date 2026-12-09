@@ -193,7 +193,7 @@ fun ReelFinApp() {
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateStatusNote by remember { mutableStateOf<String?>(null) }
     var updateProgress by remember { mutableStateOf(UpdateDownloadProgress()) }
-    var needsInstallPermissionPrompt by remember { mutableStateOf(false) }
+    var installLaunchStatus by remember { mutableStateOf<InstallLaunchStatus?>(null) }
 
     LaunchedEffect(Unit) {
         val latest = AppUpdater.checkForUpdate()
@@ -801,6 +801,7 @@ fun ReelFinApp() {
     if (showUpdateDialog && availableUpdate != null) {
         val rel = availableUpdate!!
         val sizeMb = if (rel.apkSizeBytes > 0L) String.format("%.1f MB", rel.apkSizeBytes / (1024f * 1024f)) else ""
+        val isSigMismatch = installLaunchStatus == InstallLaunchStatus.SIGNATURE_MISMATCH
         AlertDialog(
             onDismissRequest = {
                 if (!updateProgress.isDownloading) showUpdateDialog = false
@@ -846,12 +847,61 @@ fun ReelFinApp() {
                             fontSize = 12.sp
                         )
                     }
-                    if (needsInstallPermissionPrompt) {
-                        Text(
-                            text = "Enable \"Allow from this source\" for ReelFin in Android Settings, then return and tap Install Now.",
-                            color = CinemaAmber,
-                            fontSize = 12.sp
-                        )
+                    when (installLaunchStatus) {
+                        InstallLaunchStatus.NEEDS_INSTALL_PERMISSION -> {
+                            Text(
+                                text = "Enable \"Allow from this source\" for ReelFin in Android Settings, then return and tap Install Now.",
+                                color = CinemaAmber,
+                                fontSize = 12.sp
+                            )
+                        }
+                        InstallLaunchStatus.SIGNATURE_MISMATCH -> {
+                            Surface(
+                                color = CinemaAmber.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.45f))
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = "One-Time Reinstall Required",
+                                        color = CinemaAmber,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "This release uses a new consistent signing key so future updates can install in-place. Tap Open Release Page to download the APK, uninstall this older ReelFin build once, then install the new APK.",
+                                        color = TextPrimary,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
+                        }
+                        InstallLaunchStatus.INVALID_APK -> {
+                            Text(
+                                text = "The downloaded APK was incomplete or invalid. Tap Update Now to download it again.",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp
+                            )
+                        }
+                        InstallLaunchStatus.FAILED -> {
+                            Text(
+                                text = "Could not open Android's package installer. Tap Install Now to retry or download from GitHub Releases.",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp
+                            )
+                        }
+                        InstallLaunchStatus.LAUNCHED -> {
+                            Text(
+                                text = "Installer opened. Tap Update when prompted by Android to finish installing ${rel.tagName}.",
+                                color = CinemaAmber,
+                                fontSize = 12.sp
+                            )
+                        }
+                        null -> Unit
                     }
                     if (updateProgress.error != null) {
                         Text(
@@ -866,24 +916,30 @@ fun ReelFinApp() {
                 Button(
                     enabled = !updateProgress.isDownloading,
                     onClick = {
+                        if (isSigMismatch) {
+                            AppUpdater.openReleasePage(context, rel)
+                            return@Button
+                        }
                         val readyFile = updateProgress.downloadedFile
                         if (readyFile != null && readyFile.exists()) {
                             val status = AppUpdater.launchApkInstaller(context, readyFile)
-                            needsInstallPermissionPrompt = status == InstallLaunchStatus.NEEDS_INSTALL_PERMISSION
-                            if (status == InstallLaunchStatus.LAUNCHED) {
-                                showUpdateDialog = false
+                            installLaunchStatus = status
+                            if (status == InstallLaunchStatus.INVALID_APK) {
+                                runCatching { readyFile.delete() }
+                                updateProgress = UpdateDownloadProgress()
                             }
                         } else {
-                            needsInstallPermissionPrompt = false
+                            installLaunchStatus = null
                             scope.launch {
                                 val file = AppUpdater.downloadApk(context, rel) { prog ->
                                     updateProgress = prog
                                 }
                                 if (file != null) {
                                     val status = AppUpdater.launchApkInstaller(context, file)
-                                    needsInstallPermissionPrompt = status == InstallLaunchStatus.NEEDS_INSTALL_PERMISSION
-                                    if (status == InstallLaunchStatus.LAUNCHED) {
-                                        showUpdateDialog = false
+                                    installLaunchStatus = status
+                                    if (status == InstallLaunchStatus.INVALID_APK) {
+                                        runCatching { file.delete() }
+                                        updateProgress = UpdateDownloadProgress()
                                     }
                                 }
                             }
@@ -894,6 +950,7 @@ fun ReelFinApp() {
                 ) {
                     val label = when {
                         updateProgress.isDownloading -> "Downloading..."
+                        isSigMismatch -> "Open Release Page"
                         updateProgress.downloadedFile != null -> "Install Now"
                         else -> "Update Now"
                     }
@@ -902,8 +959,22 @@ fun ReelFinApp() {
             },
             dismissButton = {
                 if (!updateProgress.isDownloading) {
-                    TextButton(onClick = { showUpdateDialog = false }) {
-                        Text("Later", color = TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isSigMismatch && updateProgress.downloadedFile?.exists() == true) {
+                            TextButton(onClick = {
+                                val file = updateProgress.downloadedFile!!
+                                installLaunchStatus = AppUpdater.launchApkInstaller(
+                                    context = context,
+                                    apkFile = file,
+                                    bypassSignatureCheck = true
+                                )
+                            }) {
+                                Text("Try Anyway", color = CinemaAmber, fontSize = 12.sp)
+                            }
+                        }
+                        TextButton(onClick = { showUpdateDialog = false }) {
+                            Text("Later", color = TextSecondary)
+                        }
                     }
                 }
             }

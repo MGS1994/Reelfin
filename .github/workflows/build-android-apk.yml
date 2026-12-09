@@ -56,11 +56,58 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Cache Android Signing Keystore (for seamless in-app APK upgrades)
+      - name: Restore Cached Fallback Android Signing Keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+          path: ~/.reelfin-signing/reelfin-auto.jks
+          key: reelfin-signing-keystore-v2
+
+      - name: Prepare Consistent Android Signing Keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.REELFIN_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASS: ${{ secrets.REELFIN_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.REELFIN_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.REELFIN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$SECRET_KEYSTORE_B64" ]]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/reelfin-release.jks"
+            printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            STORE_PASS="${SECRET_KEYSTORE_PASS:-android}"
+            KEY_ALIAS="${SECRET_KEY_ALIAS:-reelfin}"
+            KEY_PASS="${SECRET_KEY_PASS:-$STORE_PASS}"
+            echo "Using permanent GitHub Secret signing keystore (alias: ${KEY_ALIAS})"
+          else
+            SIGNING_DIR="${HOME}/.reelfin-signing"
+            mkdir -p "$SIGNING_DIR"
+            KEYSTORE_FILE="${SIGNING_DIR}/reelfin-auto.jks"
+            STORE_PASS="android"
+            KEY_ALIAS="reelfin"
+            KEY_PASS="android"
+            if [[ ! -f "$KEYSTORE_FILE" ]]; then
+              echo "Generating new fallback signing keystore at ${KEYSTORE_FILE}..."
+              keytool -genkeypair -v \
+                -keystore "$KEYSTORE_FILE" \
+                -storetype PKCS12 \
+                -alias "$KEY_ALIAS" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass "$STORE_PASS" \
+                -keypass "$KEY_PASS" \
+                -dname "CN=ReelFin, OU=Android, O=ReelFin, L=Local, ST=NA, C=US"
+            else
+              echo "Restored consistent fallback signing keystore from cache."
+            fi
+          fi
+
+          echo "REELFIN_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+          echo "REELFIN_KEYSTORE_PASSWORD=${STORE_PASS}" >> "$GITHUB_ENV"
+          echo "REELFIN_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+          echo "REELFIN_KEY_PASSWORD=${KEY_PASS}" >> "$GITHUB_ENV"
+
+          echo "Active APK Signing Certificate Fingerprint:"
+          keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" -storepass "$STORE_PASS" | grep -E "SHA256:|Valid from:" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

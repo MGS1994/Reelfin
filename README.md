@@ -87,7 +87,8 @@ Every push to `main` automatically runs `.github/workflows/build-android-apk.yml
 2. Builds the versioned Android APK (`ReelFin-vX.Y.0.apk`) with the live release version stamped into the app.
 3. Generates commit-based release notes, updates `README.md` and `CHANGELOG.md` (committed with `[skip ci]` to prevent loops), and publishes a live **GitHub Release** with the APK attached.
 4. To trigger a custom `patch` or `major` (e.g. `v1.0.0`) release, open **Actions → Build & Release ReelFin Android APK → Run workflow** and select the desired bump level.
-5. *(Optional)* To also auto-update the GitHub repository's top-right **About** description on every release, add a Fine-Grained Personal Access Token with *Repository Administration: Read & Write* as a repository secret named `REPO_ADMIN_TOKEN`.
+5. *(Recommended for Permanent In-App Updates)* By default, CI auto-generates and caches a consistent signing keystore. For a **permanent, never-expiring** signing key across months of inactivity, generate one locally (`keytool -genkeypair -v -keystore reelfin.jks -storetype PKCS12 -alias reelfin -keyalg RSA -keysize 2048 -validity 10000`), base64-encode it (`base64 -w 0 reelfin.jks`), and add `REELFIN_KEYSTORE_BASE64`, `REELFIN_KEYSTORE_PASSWORD`, `REELFIN_KEY_ALIAS`, and `REELFIN_KEY_PASSWORD` under **Settings → Secrets and variables → Actions**.
+6. *(Optional)* To also auto-update the GitHub repository's top-right **About** description on every release, add a Fine-Grained Personal Access Token with *Repository Administration: Read & Write* as a repository secret named `REPO_ADMIN_TOKEN`.
 
 ---
 

@@ -23,11 +23,38 @@ android {
         }
     }
 
+    val ciKeystorePath = System.getenv("REELFIN_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val ciKeystorePassword = System.getenv("REELFIN_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val ciKeyAlias = System.getenv("REELFIN_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val ciKeyPassword = System.getenv("REELFIN_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val hasExplicitReleaseSigning = ciKeystorePath != null &&
+        file(ciKeystorePath).exists() &&
+        ciKeystorePassword != null &&
+        ciKeyAlias != null &&
+        ciKeyPassword != null
+
+    signingConfigs {
+        if (hasExplicitReleaseSigning) {
+            create("release") {
+                storeFile = file(ciKeystorePath!!)
+                storePassword = ciKeystorePassword
+                keyAlias = ciKeyAlias
+                keyPassword = ciKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasExplicitReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

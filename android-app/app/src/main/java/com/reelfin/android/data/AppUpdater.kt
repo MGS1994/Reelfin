@@ -2,6 +2,8 @@ package com.reelfin.android.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -14,6 +16,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class AppReleaseInfo(
@@ -22,7 +25,8 @@ data class AppReleaseInfo(
     val releaseNotes: String,
     val apkName: String,
     val apkDownloadUrl: String,
-    val apkSizeBytes: Long
+    val apkSizeBytes: Long,
+    val releasePageUrl: String = "https://github.com/MGS1994/Reelfin/releases/latest"
 )
 
 data class UpdateDownloadProgress(
@@ -37,17 +41,21 @@ data class UpdateDownloadProgress(
 enum class InstallLaunchStatus {
     LAUNCHED,
     NEEDS_INSTALL_PERMISSION,
+    SIGNATURE_MISMATCH,
+    INVALID_APK,
     FAILED
 }
 
 /**
  * In-app automatic GitHub Release updater for ReelFin Android.
  * Checks latest release metadata, streams the signed APK with live progress,
+ * verifies package integrity & signing certificate compatibility,
  * and launches Android's native package installer via FileProvider.
  */
 object AppUpdater {
 
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/MGS1994/Reelfin/releases/latest"
+    private const val DEFAULT_RELEASES_PAGE = "https://github.com/MGS1994/Reelfin/releases/latest"
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -94,6 +102,10 @@ object AppUpdater {
                 }
                 if (apkUrl.isBlank()) return@use null
 
+                val htmlUrl = json.optString("html_url").trim()
+                    .takeIf { it.startsWith("https://github.com/MGS1994/Reelfin/", ignoreCase = true) }
+                    ?: DEFAULT_RELEASES_PAGE
+
                 val rawNotes = json.optString("body").trim()
                 val cleanNotes = rawNotes
                     .lineSequence()
@@ -108,7 +120,8 @@ object AppUpdater {
                     releaseNotes = cleanNotes,
                     apkName = apkName,
                     apkDownloadUrl = apkUrl,
-                    apkSizeBytes = apkSize
+                    apkSizeBytes = apkSize,
+                    releasePageUrl = htmlUrl
                 )
             }
         }.getOrNull()
@@ -215,8 +228,19 @@ object AppUpdater {
         }.getOrNull()
     }
 
-    fun launchApkInstaller(context: Context, apkFile: File): InstallLaunchStatus {
-        if (!apkFile.exists()) return InstallLaunchStatus.FAILED
+    fun launchApkInstaller(
+        context: Context,
+        apkFile: File,
+        bypassSignatureCheck: Boolean = false
+    ): InstallLaunchStatus {
+        if (!apkFile.exists() || apkFile.length() < 100_000L) {
+            return InstallLaunchStatus.INVALID_APK
+        }
+
+        if (!bypassSignatureCheck) {
+            val check = verifyApkCompatibility(context, apkFile)
+            if (check != null) return check
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             runCatching {
@@ -243,6 +267,73 @@ object AppUpdater {
             context.startActivity(installIntent)
             InstallLaunchStatus.LAUNCHED
         }.getOrDefault(InstallLaunchStatus.FAILED)
+    }
+
+    fun openReleasePage(context: Context, release: AppReleaseInfo) {
+        val url = release.releasePageUrl.takeIf {
+            it.startsWith("https://github.com/MGS1994/Reelfin/", ignoreCase = true)
+        } ?: DEFAULT_RELEASES_PAGE
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    /**
+     * Verifies the downloaded APK matches ReelFin's package name and signing certificate.
+     * Returns null when compatible, or INVALID_APK / SIGNATURE_MISMATCH when incompatible.
+     */
+    @Suppress("DEPRECATION")
+    private fun verifyApkCompatibility(context: Context, apkFile: File): InstallLaunchStatus? {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            } ?: return@runCatching InstallLaunchStatus.INVALID_APK
+
+            if (archiveInfo.packageName != context.packageName) {
+                return@runCatching InstallLaunchStatus.INVALID_APK
+            }
+
+            val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageInfo(context.packageName, flags)
+            }
+
+            val apkDigests = extractCertSha256Digests(archiveInfo)
+            val installedDigests = extractCertSha256Digests(installedInfo)
+            if (apkDigests.isNotEmpty() && installedDigests.isNotEmpty() && apkDigests.intersect(installedDigests).isEmpty()) {
+                return@runCatching InstallLaunchStatus.SIGNATURE_MISMATCH
+            }
+            null
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertSha256Digests(pkgInfo: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo
+            when {
+                signingInfo == null -> emptyArray()
+                signingInfo.hasMultipleSigners() -> signingInfo.apkContentsSigners.orEmpty()
+                else -> signingInfo.signingCertificateHistory.orEmpty()
+            }
+        } else {
+            pkgInfo.signatures.orEmpty()
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return signatures.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { b -> "%02x".format(b) }
+        }.toSet()
     }
 
     internal fun isNewerVersion(remote: String, current: String): Boolean {
