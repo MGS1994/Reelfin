@@ -1,5 +1,5 @@
 <!-- AUTO_VERSION_START -->
-# ReelFin (v0.6.0)
+# ReelFin (v0.7.0)
 <!-- AUTO_VERSION_END -->
 
 [![Latest Release](https://img.shields.io/github/v/release/MGS1994/Reelfin?style=flat-square&color=f59e0b&label=Release)](https://github.com/MGS1994/Reelfin/releases/latest)
@@ -8,7 +8,7 @@
 ![Web PWA](https://img.shields.io/badge/Web%20%2F%20PWA-React%20%7C%20Tailwind%20%7C%20HLS.js-38bdf8?style=flat-square&logo=react&logoColor=white)
 
 <!-- AUTO_DESCRIPTION_START -->
-A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.6.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
+A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.7.0**) available as both a **native Android app** (Kotlin, Jetpack Compose, Media3 ExoPlayer + Jellyfin FFmpeg all-codec decoder + SMB2/SMB3) and an **installable Web / PWA client** (React, TypeScript, Tailwind CSS, HLS.js).
 <!-- AUTO_DESCRIPTION_END -->
 
 ---
@@ -16,7 +16,7 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Quick Download
 
 <!-- AUTO_DOWNLOAD_START -->
-- **Latest Android APK (v0.6.0)**: [Download ReelFin-v0.6.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.6.0/ReelFin-v0.6.0.apk)
+- **Latest Android APK (v0.7.0)**: [Download ReelFin-v0.7.0.apk](https://github.com/MGS1994/Reelfin/releases/download/v0.7.0/ReelFin-v0.7.0.apk)
 - **All Releases & History**: [View GitHub Releases](https://github.com/MGS1994/Reelfin/releases)
 <!-- AUTO_DOWNLOAD_END -->
 
@@ -25,11 +25,10 @@ A modern, fluid **Jellyfin** & **Nova-style SMB** cinema streaming client (**v0.
 ## Latest Release Notes
 
 <!-- AUTO_RELEASE_NOTES_START -->
-### v0.6.0 (2026-12-09)
-- feat(android): build release APK with R8 minification and caching (`83c4830`)
-- feat(updater): add in-app GitHub releases auto-updater and R8 rules (`ab4c195`)
+### v0.7.0 (2026-12-09)
+- fix(playback, api): improve data sanitization and resilience (`8401faf`)
 
-_Latest update: feat(android): build release APK with R8 minification and caching. See [CHANGELOG.md](CHANGELOG.md) for full release history._
+_Latest update: fix(playback, api): improve data sanitization and resilience. See [CHANGELOG.md](CHANGELOG.md) for full release history._
 <!-- AUTO_RELEASE_NOTES_END -->
 
 ---

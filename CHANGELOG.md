@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.7.0 (2026-12-09)
+
+- fix(playback, api): improve data sanitization and resilience (`8401faf`)
+
 ## v0.6.0 (2026-12-09)
 
 - feat(updater): add in-app GitHub releases auto-updater and R8 rules (`ab4c195`)
