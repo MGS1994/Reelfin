@@ -27,6 +27,8 @@ val ExpressiveIndigo = Color(0xFF6C7CFF)
 val ExpressiveIndigoContainer = Color(0xFF212B54)
 val ExpressiveIndigoGlow = Color(0xFF172145)
 val FocusHaloWhite = Color(0xFFFFFFFF)
+val WatchBadgeSkyBlue = Color(0xFF96BDFB)
+val WatchBadgeOnSkyBlue = Color(0xFF0A1426)
 
 val TextPrimary = Color(0xFFF4F7FF)
 val TextSecondary = Color(0xFFA2AECB)

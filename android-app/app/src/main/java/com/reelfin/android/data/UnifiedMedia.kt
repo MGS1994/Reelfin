@@ -27,6 +27,7 @@ data class UnifiedMediaItem(
     val playedPercentage: Double = 0.0,
     val isFavorite: Boolean = false,
     val isPlayed: Boolean = false,
+    val unplayedItemCount: Int? = null,
     val genres: List<String> = emptyList(),
     val seriesId: String? = null,
     val seriesName: String? = null,
@@ -94,6 +95,12 @@ object UnifiedMediaMapper {
         val parsedAddedMs = item.dateCreated?.let { raw ->
             runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
         } ?: 0L
+        val rawUnplayed = item.userData?.unplayedItemCount?.coerceAtLeast(0)
+        val resolvedPlayed = if (item.type == "Series") {
+            item.userData?.played == true || rawUnplayed == 0
+        } else {
+            item.userData?.played == true
+        }
         return UnifiedMediaItem(
             id = "jf:${item.id}",
             origin = MediaOrigin.JELLYFIN,
@@ -107,7 +114,8 @@ object UnifiedMediaMapper {
             playbackPositionSeconds = item.playbackPositionSeconds,
             playedPercentage = item.userData?.playedPercentage ?: 0.0,
             isFavorite = item.userData?.isFavorite == true,
-            isPlayed = item.userData?.played == true,
+            isPlayed = resolvedPlayed,
+            unplayedItemCount = if (item.type == "Series") rawUnplayed else null,
             genres = item.genres,
             seriesId = item.seriesId,
             seriesName = item.seriesName,
@@ -190,7 +198,8 @@ object UnifiedMediaMapper {
                 .map { fromSmbRecord(it, sharesById[it.shareId]) }
 
             val rep = sortedEps.firstOrNull { it.posterUrl.isNotBlank() } ?: sortedEps.first()
-            val allWatched = sortedEps.all { it.isPlayed }
+            val unplayedCount = sortedEps.count { !it.isPlayed }
+            val allWatched = sortedEps.isNotEmpty() && unplayedCount == 0
             val anyFavorite = sortedEps.any { it.isFavorite }
 
             val latestUpdated = epRecords.maxOfOrNull { it.updatedMs } ?: 0L
@@ -206,6 +215,7 @@ object UnifiedMediaMapper {
                     communityRating = rep.communityRating,
                     isFavorite = anyFavorite,
                     isPlayed = allWatched,
+                    unplayedItemCount = unplayedCount,
                     genres = rep.genres,
                     resolutionLabel = sortedEps.firstNotNullOfOrNull { it.resolutionLabel },
                     hdrLabel = sortedEps.firstNotNullOfOrNull { it.hdrLabel },

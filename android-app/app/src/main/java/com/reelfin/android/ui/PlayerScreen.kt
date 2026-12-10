@@ -58,14 +58,18 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -91,6 +95,7 @@ import com.reelfin.android.smb.CachedSmbSubtitle
 import com.reelfin.android.smb.OpenMetadataClient
 import com.reelfin.android.smb.SmbCatalogDatabase
 import com.reelfin.android.smb.SmbClientManager
+import com.reelfin.android.smb.SmbDataSourceFactory
 import com.reelfin.android.smb.SmbMediaRecord
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CinemaAmber
@@ -156,6 +161,7 @@ fun PlayerScreen(
     }
     var selectedExternalSubIndex by remember(initialItem.id) { mutableStateOf<Int?>(null) }
     var smbExternalSubs by remember(initialItem.id) { mutableStateOf<List<CachedSmbSubtitle>>(emptyList()) }
+    var disableSmbExternalSubs by remember(initialItem.id) { mutableStateOf(false) }
 
     LaunchedEffect(directPlayOnly) {
         if (directPlayOnly && streamProfile.isHls) {
@@ -568,6 +574,8 @@ fun PlayerScreen(
     val latestEffectiveProfile by rememberUpdatedState(effectiveProfile)
     val latestJfItem by rememberUpdatedState(jfItem ?: initialItem.jellyfinItem)
     val latestSelectedExternalSubIndex by rememberUpdatedState(selectedExternalSubIndex)
+    val latestDisableSmbExternalSubs by rememberUpdatedState(disableSmbExternalSubs)
+    val latestSmbExternalSubs by rememberUpdatedState(smbExternalSubs)
     val latestPlaySessionId by rememberUpdatedState(activePlaySessionId)
     val latestMediaSourceId by rememberUpdatedState(activeMediaSourceId)
     val latestJellyfinSession by rememberUpdatedState(jellyfinSession)
@@ -580,6 +588,7 @@ fun PlayerScreen(
         effectiveProfile,
         hlsAudioKey,
         selectedExternalSubIndex,
+        disableSmbExternalSubs,
         preferExtensionDecoders,
         directEndpointStage,
         retryCounter
@@ -634,28 +643,50 @@ fun PlayerScreen(
                 return@LaunchedEffect
             }
 
-            val cachedSubs = SmbClientManager.findAndCacheSiblingSubtitles(context, share, relPath)
+            val cachedSubs = if (disableSmbExternalSubs) {
+                emptyList()
+            } else {
+                SmbClientManager.findAndCacheSiblingSubtitles(context, share, relPath)
+                    .filter { it.localFile.exists() && it.localFile.length() > 0L }
+            }
             smbExternalSubs = cachedSubs
 
-            val subConfigs = cachedSubs.mapIndexed { idx, sub ->
-                MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub.localFile))
-                    .setMimeType(sub.mimeType)
-                    .setLanguage(sub.language)
-                    .setLabel(sub.label)
-                    .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
-            }
-
-            val virtualUri = Uri.parse("smb://${share.host}/${Uri.encode(relPath)}")
-            val mediaItem = MediaItem.Builder()
+            val virtualUri = buildSmbVirtualUri(share.host, relPath)
+            val videoItem = MediaItem.Builder()
                 .setUri(virtualUri)
-                .setSubtitleConfigurations(subConfigs)
                 .build()
 
-            val routingFactory = DataSource.Factory { SmbAndLocalFileDataSource(share, relPath) }
-            val mediaSource = DefaultMediaSourceFactory(routingFactory).createMediaSource(mediaItem)
+            val smbExtractorsFactory = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .experimentalSetTextTrackTranscodingEnabled(false)
 
-            exoPlayer.setMediaSource(mediaSource)
+            val videoSource: MediaSource = ProgressiveMediaSource.Factory(
+                SmbDataSourceFactory(share, relPath),
+                smbExtractorsFactory
+            ).createMediaSource(videoItem)
+
+            val finalSource: MediaSource = if (cachedSubs.isNotEmpty()) {
+                val subFactory = SingleSampleMediaSource.Factory(FileDataSource.Factory())
+                val subSources = cachedSubs.mapIndexed { idx, sub ->
+                    val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub.localFile))
+                        .setMimeType(sub.mimeType)
+                        .setLanguage(sub.language)
+                        .setLabel(sub.label)
+                        .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
+                        .build()
+                    subFactory.createMediaSource(subConfig, C.TIME_UNSET)
+                }
+                MergingMediaSource(
+                    *buildList {
+                        add(videoSource)
+                        addAll(subSources)
+                    }.toTypedArray()
+                )
+            } else {
+                videoSource
+            }
+
+            exoPlayer.setMediaSource(finalSource)
             exoPlayer.prepare()
             if (resumeTarget > 2000L) exoPlayer.seekTo(resumeTarget)
             exoPlayer.setPlaybackSpeed(playbackSpeed)
@@ -1056,6 +1087,13 @@ fun PlayerScreen(
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
                 )
+
+                if (isSmb && !latestDisableSmbExternalSubs && latestSmbExternalSubs.isNotEmpty()) {
+                    disableSmbExternalSubs = true
+                    autoRetryCount = 0
+                    toastLabel = "External SMB subtitle failed — retrying video..."
+                    return
+                }
 
                 if (!isOffline && !isSmb && latestSelectedExternalSubIndex != null) {
                     selectedExternalSubIndex = null

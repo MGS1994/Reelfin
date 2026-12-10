@@ -85,6 +85,7 @@ import com.reelfin.android.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DetailScreen(
@@ -131,6 +132,7 @@ internal fun DetailScreen(
     fun toggleFavorite() {
         val nextFav = !isFavorite
         isFavorite = nextFav
+        item = item.copy(isFavorite = nextFav)
         scope.launch(Dispatchers.IO) {
             if (isSmb) {
                 if (item.type == "Series" && item.smbSeriesKey != null) {
@@ -146,12 +148,31 @@ internal fun DetailScreen(
                     else service.removeFavorite(auth, jellyfinSession.userId, item.jellyfinItem!!.id)
                 }
             }
+            withContext(Dispatchers.Main) { onMetadataUpdated() }
         }
     }
 
     fun toggleWatched() {
         val nextPlayed = !isPlayed
         isPlayed = nextPlayed
+        if (item.type == "Series") {
+            episodes = episodes.map { it.copy(isPlayed = nextPlayed) }
+            val updatedSmbEps = item.smbEpisodes.map { it.copy(isPlayed = nextPlayed) }
+            val updatedUnplayed = if (nextPlayed) {
+                0
+            } else {
+                updatedSmbEps.size.takeIf { it > 0 }
+                    ?: episodes.size.takeIf { it > 0 }
+                    ?: item.unplayedItemCount
+            }
+            item = item.copy(
+                isPlayed = nextPlayed,
+                unplayedItemCount = updatedUnplayed,
+                smbEpisodes = updatedSmbEps
+            )
+        } else {
+            item = item.copy(isPlayed = nextPlayed)
+        }
         scope.launch(Dispatchers.IO) {
             if (isSmb) {
                 if (item.type == "Series") {
@@ -167,6 +188,7 @@ internal fun DetailScreen(
                     else service.markUnplayed(auth, jellyfinSession.userId, item.jellyfinItem!!.id)
                 }
             }
+            withContext(Dispatchers.Main) { onMetadataUpdated() }
         }
     }
 

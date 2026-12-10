@@ -62,6 +62,9 @@ object SmbClientManager {
     fun createClient(): SMBClient {
         val config = SmbConfig.builder()
             .withSecurityProvider(BCSecurityProvider())
+            .withMultiProtocolNegotiate(true)
+            .withDfsEnabled(true)
+            .withReadBufferSize(256 * 1024)
             .withTimeout(15, TimeUnit.SECONDS)
             .withSoTimeout(25, TimeUnit.SECONDS)
             .build()
@@ -90,6 +93,56 @@ object SmbClientManager {
             .filter { it.isNotBlank() && it != "." && it != ".." }
             .joinToString("\\")
         return cleaned
+    }
+
+    /**
+     * Returns clean individual path segments suitable for constructing hierarchical smb:// URIs
+     * so Media3 extractors always inspect the real filename and container extension.
+     */
+    fun buildPathSegments(relativePath: String): List<String> {
+        return sanitizeRelativePath(relativePath)
+            .split('\\')
+            .filter { it.isNotBlank() }
+    }
+
+    /**
+     * Normalizes UTF-16LE/BE or BOM-prefixed subtitle payloads into clean UTF-8 bytes
+     * so Media3 subtitle parsers never choke on encoding BOMs or wide characters.
+     */
+    fun normalizeSubtitleBytes(bytes: ByteArray): ByteArray {
+        if (bytes.isEmpty()) return bytes
+        val text = when {
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            else -> String(bytes, Charsets.UTF_8)
+        }
+        return text.toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Rejects empty, truncated, or binary-corrupt sidecar files before handing them to Media3.
+     */
+    fun isLikelyValidSubtitleText(bytes: ByteArray, extension: String): Boolean {
+        if (bytes.size < 8) return false
+        val normalized = normalizeSubtitleBytes(bytes)
+        val previewLen = normalized.size.coerceAtMost(4096)
+        var nulCount = 0
+        for (i in 0 until previewLen) {
+            if (normalized[i].toInt() == 0) nulCount++
+        }
+        if (nulCount > previewLen / 20) return false
+        val text = String(normalized, Charsets.UTF_8)
+        return when (extension.lowercase()) {
+            "srt", "vtt" -> text.contains("-->")
+            "ass", "ssa" -> text.contains("Dialogue:", ignoreCase = true) ||
+                text.contains("[Events]", ignoreCase = true) ||
+                text.contains("[Script Info]", ignoreCase = true)
+            else -> text.isNotBlank()
+        }
     }
 
     fun parentPath(relativePath: String): String {
@@ -189,7 +242,11 @@ object SmbClientManager {
                 safePath,
                 EnumSet.of(AccessMask.GENERIC_READ),
                 null,
-                EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+                EnumSet.of(
+                    SMB2ShareAccess.FILE_SHARE_READ,
+                    SMB2ShareAccess.FILE_SHARE_WRITE,
+                    SMB2ShareAccess.FILE_SHARE_DELETE
+                ),
                 SMB2CreateDisposition.FILE_OPEN,
                 EnumSet.of(SMB2CreateOptions.FILE_SEQUENTIAL_ONLY)
             )
@@ -258,11 +315,13 @@ object SmbClientManager {
                         }
 
                         candidateSubs.take(8).forEach { sub ->
-                            val bytes = readSmallFileOnShare(ds, sub.relativePath, maxBytes = 4 * 1024 * 1024)
+                            val rawBytes = readSmallFileOnShare(ds, sub.relativePath, maxBytes = 4 * 1024 * 1024)
                                 ?: return@forEach
+                            if (!isLikelyValidSubtitleText(rawBytes, sub.extension)) return@forEach
+                            val cleanBytes = normalizeSubtitleBytes(rawBytes)
                             val safeLocalName = "${share.id.take(8)}_${sub.relativePath.hashCode()}.${sub.extension}"
                             val localFile = File(cacheDir, safeLocalName)
-                            localFile.writeBytes(bytes)
+                            localFile.writeBytes(cleanBytes)
 
                             val mime = when (sub.extension) {
                                 "srt" -> MimeTypes.APPLICATION_SUBRIP

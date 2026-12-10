@@ -212,8 +212,22 @@ class UnifiedMediaMapperTest {
         assertEquals("Andor", series.name)
         assertTrue(series.isFavorite)
         assertFalse(series.isPlayed)
+        assertEquals(2, series.unplayedItemCount)
         assertEquals(listOf("Kassa", "That Would Be Me", "One Year Later"), series.smbEpisodes.map { it.name })
         assertEquals("file:///posters/andor.jpg", series.posterUrl)
+
+        // When every episode in the SMB series is watched, isPlayed becomes true and unplayedItemCount is 0
+        val allWatchedProj = UnifiedMediaMapper.buildSmbLibrary(
+            records = listOf(
+                ep1.copy(watched = true),
+                ep2.copy(watched = true),
+                epS2.copy(watched = true)
+            ),
+            sharesById = mapOf(share.id to share)
+        )
+        val completedSeries = allWatchedProj.libraryItems.single()
+        assertTrue(completedSeries.isPlayed)
+        assertEquals(0, completedSeries.unplayedItemCount)
 
         assertEquals(1, projection.resumeItems.size)
         assertEquals("Arrival", projection.resumeItems.first().name)
@@ -221,6 +235,53 @@ class UnifiedMediaMapperTest {
 
         assertEquals(1, projection.nextUpItems.size)
         assertEquals("That Would Be Me", projection.nextUpItems.first().name)
+    }
+
+    @Test
+    fun fromJellyfinSeriesTracksUnplayedEpisodeCountAndCompletedState() {
+        val ongoingSeries = JellyfinItem(
+            rawId = "series-1",
+            rawName = "Frieren",
+            rawType = "Series",
+            userData = UserItemData(played = false, unplayedItemCount = 3)
+        )
+        val mappedOngoing = UnifiedMediaMapper.fromJellyfin(testSession, ongoingSeries)
+        assertFalse(mappedOngoing.isPlayed)
+        assertEquals(3, mappedOngoing.unplayedItemCount)
+
+        val finishedSeries = JellyfinItem(
+            rawId = "series-2",
+            rawName = "Black Clover",
+            rawType = "Series",
+            userData = UserItemData(played = false, unplayedItemCount = 0)
+        )
+        val mappedFinished = UnifiedMediaMapper.fromJellyfin(testSession, finishedSeries)
+        assertTrue(mappedFinished.isPlayed)
+        assertEquals(0, mappedFinished.unplayedItemCount)
+    }
+
+    @Test
+    fun smbPathSegmentsAndSubtitleValidationHandleEdgeCases() {
+        assertEquals(
+            listOf("Anime", "Season 01", "Episode 01.mkv"),
+            com.reelfin.android.smb.SmbClientManager.buildPathSegments("/Anime\\../Season 01/./Episode 01.mkv")
+        )
+
+        val validSrt = "1\n00:00:01,000 --> 00:00:04,000\nHello world\n".toByteArray(Charsets.UTF_8)
+        assertTrue(com.reelfin.android.smb.SmbClientManager.isLikelyValidSubtitleText(validSrt, "srt"))
+
+        val utf16LeBom = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) +
+            "1\n00:00:01,000 --> 00:00:03,000\nHi\n".toByteArray(Charsets.UTF_16LE)
+        assertTrue(com.reelfin.android.smb.SmbClientManager.isLikelyValidSubtitleText(utf16LeBom, "srt"))
+        val normalizedUtf8 = String(com.reelfin.android.smb.SmbClientManager.normalizeSubtitleBytes(utf16LeBom), Charsets.UTF_8)
+        assertTrue(normalizedUtf8.contains("00:00:01,000 --> 00:00:03,000"))
+
+        val validAss = "[Script Info]\nTitle: Demo\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Line".toByteArray(Charsets.UTF_8)
+        assertTrue(com.reelfin.android.smb.SmbClientManager.isLikelyValidSubtitleText(validAss, "ass"))
+
+        assertFalse(com.reelfin.android.smb.SmbClientManager.isLikelyValidSubtitleText(ByteArray(0), "srt"))
+        assertFalse(com.reelfin.android.smb.SmbClientManager.isLikelyValidSubtitleText(ByteArray(64) { 0 }, "srt"))
+        assertFalse(com.reelfin.android.smb.SmbClientManager.isLikelyValidSubtitleText("not a subtitle".toByteArray(), "srt"))
     }
 
     @Test

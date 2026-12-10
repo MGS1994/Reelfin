@@ -97,6 +97,8 @@ import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
+import com.reelfin.android.ui.theme.WatchBadgeOnSkyBlue
+import com.reelfin.android.ui.theme.WatchBadgeSkyBlue
 import com.reelfin.android.viewmodel.NavTab
 import com.reelfin.android.viewmodel.SourceFilter
 import kotlinx.coroutines.delay
@@ -1624,18 +1626,51 @@ internal fun ModernPosterCard(
                 }
             }
 
-            if (item.isPlayed) {
+            val remainingEpisodes = if (item.type == "Series") {
+                item.unplayedItemCount?.coerceAtLeast(0)
+            } else {
+                null
+            }
+            val showWatchedCheck = item.isPlayed || (item.type == "Series" && remainingEpisodes == 0)
+            val showEpisodeCountPill = item.type == "Series" && !showWatchedCheck && (remainingEpisodes ?: 0) > 0
+
+            if (showWatchedCheck) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(22.dp)
+                        .padding(7.dp)
+                        .size(if (isTv) 26.dp else 24.dp)
                         .clip(CircleShape)
-                        .background(ObsidianBg.copy(alpha = 0.82f))
-                        .border(1.dp, ElectricCyan.copy(alpha = 0.55f), CircleShape),
+                        .background(WatchBadgeSkyBlue)
+                        .border(1.dp, ObsidianBg.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Check, contentDescription = "Watched", tint = ElectricCyan, modifier = Modifier.size(13.dp))
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Watched",
+                        tint = WatchBadgeOnSkyBlue,
+                        modifier = Modifier.size(if (isTv) 16.dp else 15.dp)
+                    )
+                }
+            } else if (showEpisodeCountPill) {
+                val badgeShape = RoundedCornerShape(8.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .clip(badgeShape)
+                        .background(WatchBadgeSkyBlue)
+                        .border(1.dp, ObsidianBg.copy(alpha = 0.35f), badgeShape)
+                        .padding(horizontal = if (isTv) 8.dp else 7.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${remainingEpisodes} EP",
+                        color = WatchBadgeOnSkyBlue,
+                        fontSize = if (isTv) 11.sp else 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
                 }
             }
         }

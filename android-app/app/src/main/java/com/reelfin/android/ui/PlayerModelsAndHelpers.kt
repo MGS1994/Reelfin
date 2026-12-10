@@ -78,24 +78,52 @@ internal data class PlayerErrorDiagnostic(
 )
 
 /**
+ * Builds a clean hierarchical smb:// URI with individual path segments so Media3 extractors
+ * inspect the real filename/container extension via lastPathSegment.
+ */
+internal fun buildSmbVirtualUri(host: String, relativePath: String): Uri {
+    val cleanHost = host.trim()
+        .removePrefix("smb://")
+        .removePrefix("SMB://")
+        .trimEnd('/')
+        .ifBlank { "localhost" }
+    val builder = Uri.Builder()
+        .scheme("smb")
+        .encodedAuthority(cleanHost)
+    com.reelfin.android.smb.SmbClientManager.buildPathSegments(relativePath).forEach { segment ->
+        builder.appendPath(segment)
+    }
+    return builder.build()
+}
+
+/**
  * Routes Media3 requests between custom SMB2/SMB3 DataSource (for smb:// video URIs)
- * and local FileDataSource (for cached .srt / .ass / .vtt subtitles copied from SMB folders).
+ * and local FileDataSource (for cached .srt / .ass / .vtt subtitles copied from SMB folders),
+ * forwarding TransferListeners cleanly to each active delegate.
  */
 @UnstableApi
 internal class SmbAndLocalFileDataSource(
     private val share: SmbShareConfig,
     private val relativePath: String
 ) : DataSource {
+    private val transferListeners = mutableListOf<TransferListener>()
     private var activeDelegate: DataSource? = null
 
-    override fun addTransferListener(transferListener: TransferListener) {}
+    override fun addTransferListener(transferListener: TransferListener) {
+        if (transferListener !in transferListeners) {
+            transferListeners.add(transferListener)
+        }
+        activeDelegate?.addTransferListener(transferListener)
+    }
 
     override fun open(dataSpec: DataSpec): Long {
+        runCatching { activeDelegate?.close() }
         val delegate: DataSource = if (dataSpec.uri.scheme == "file") {
             FileDataSource()
         } else {
             SmbDataSource(share, relativePath)
         }
+        transferListeners.forEach { delegate.addTransferListener(it) }
         activeDelegate = delegate
         return delegate.open(dataSpec)
     }
@@ -132,6 +160,14 @@ internal fun extractErrorDiagnostic(error: PlaybackException): PlayerErrorDiagno
         ?.trim()
         ?.take(150)
         .orEmpty()
+    val originFrame = deepestCause.stackTrace.firstOrNull { frame ->
+        val cls = frame.className
+        !cls.startsWith("com.google.common.base.Preconditions") &&
+            !cls.startsWith("com.google.common.collect.")
+    }?.let { frame ->
+        val shortClass = frame.className.substringAfterLast('.')
+        "$shortClass.${frame.methodName}:${frame.lineNumber}"
+    }
     val summary = when {
         httpStatus != null -> "HTTP $httpStatus · ${error.errorCodeName}"
         causeName != "ExoPlaybackException" && causeName != "PlaybackException" -> "${error.errorCodeName} ($causeName)"
@@ -144,7 +180,12 @@ internal fun extractErrorDiagnostic(error: PlaybackException): PlayerErrorDiagno
             append(": ")
             append(causeMsg)
         }
-    }.take(180)
+        if (!originFrame.isNullOrBlank()) {
+            append(" [")
+            append(originFrame)
+            append("]")
+        }
+    }.take(220)
     return PlayerErrorDiagnostic(httpStatus = httpStatus, summary = summary, detail = detail)
 }
 

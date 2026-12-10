@@ -7,6 +7,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import com.hierynomus.msdtyp.AccessMask
+import com.hierynomus.msfscc.fileinformation.FileAllInformation
 import com.hierynomus.msfscc.fileinformation.FileStandardInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
@@ -22,7 +23,8 @@ import kotlin.math.min
 
 /**
  * Resilient seekable Media3 DataSource streaming raw MKV/MP4/AVI/TS media over SMB2/SMB3
- * with a 1 MB read-ahead buffer and automatic transparent reconnect on transient Wi-Fi/NAS hiccups.
+ * with negotiated chunk read-ahead buffering, full SMB share-access flags, unknown-length fallback,
+ * and automatic transparent reconnect on transient Wi-Fi/NAS hiccups.
  */
 @UnstableApi
 class SmbDataSource(
@@ -37,24 +39,32 @@ class SmbDataSource(
     private var diskShare: DiskShare? = null
     private var smbFile: SmbFile? = null
 
-    private var fileSize: Long = 0L
+    // -1L indicates unknown length (stream until SMB EOF) so 0-length metadata quirks never abort playback
+    private var fileSize: Long = C.LENGTH_UNSET.toLong()
     private var currentPosition: Long = 0L
-    private var bytesRemaining: Long = 0L
+    private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
     private var opened: Boolean = false
 
-    // 1 MB read-ahead buffer to sustain 4K HDR / TrueHD / Atmos remux streams over Wi-Fi
-    private val readBuffer = ByteArray(1024 * 1024)
+    // 256 KB read-ahead buffer: high throughput for 4K remuxes while respecting SMB2/SMB3 router/NAS packet limits
+    private val readBuffer = ByteArray(256 * 1024)
+    private var maxChunkBytes: Int = readBuffer.size
     private var bufferStartOffset: Long = -1L
     private var bufferValidLength: Int = 0
 
     private fun openHandle() {
         closeHandlesOnly()
         val safePath = SmbClientManager.sanitizeRelativePath(relativePath)
+        if (safePath.isBlank()) {
+            throw IOException("SMB file path is empty.")
+        }
         val smbClient = SmbClientManager.createClient()
         client = smbClient
 
         val conn = smbClient.connect(share.host.trim(), share.port)
         connection = conn
+
+        val negotiatedMax = runCatching { conn.connectionInfo.maxReadSize }.getOrDefault(readBuffer.size)
+        maxChunkBytes = negotiatedMax.coerceIn(64 * 1024, readBuffer.size)
 
         val sess = conn.authenticate(SmbClientManager.buildAuth(share))
         session = sess
@@ -67,12 +77,27 @@ class SmbDataSource(
             safePath,
             EnumSet.of(AccessMask.GENERIC_READ),
             null,
-            EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+            EnumSet.of(
+                SMB2ShareAccess.FILE_SHARE_READ,
+                SMB2ShareAccess.FILE_SHARE_WRITE,
+                SMB2ShareAccess.FILE_SHARE_DELETE
+            ),
             SMB2CreateDisposition.FILE_OPEN,
             null
         )
         smbFile = file
-        fileSize = file.getFileInformation(FileStandardInformation::class.java).endOfFile
+
+        val stdLen = runCatching {
+            file.getFileInformation(FileStandardInformation::class.java).endOfFile
+        }.getOrDefault(0L)
+        val resolvedLen = if (stdLen > 0L) {
+            stdLen
+        } else {
+            runCatching {
+                file.getFileInformation(FileAllInformation::class.java).standardInformation.endOfFile
+            }.getOrDefault(0L)
+        }
+        fileSize = if (resolvedLen > 0L) resolvedLen else C.LENGTH_UNSET.toLong()
     }
 
     override fun open(dataSpec: DataSpec): Long {
@@ -80,16 +105,20 @@ class SmbDataSource(
         transferInitializing(dataSpec)
 
         try {
-            openHandle()
-            if (dataSpec.position > fileSize) {
-                throw IOException("Requested SMB seek offset ${dataSpec.position} exceeds file size $fileSize")
+            if (smbFile == null || connection?.isConnected != true) {
+                openHandle()
+            }
+            val knownSize = fileSize
+            if (knownSize != C.LENGTH_UNSET.toLong() && dataSpec.position > knownSize) {
+                throw IOException("Requested SMB seek offset ${dataSpec.position} exceeds file size $knownSize")
             }
 
-            currentPosition = dataSpec.position
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                min(dataSpec.length, fileSize - currentPosition)
-            } else {
-                fileSize - currentPosition
+            currentPosition = dataSpec.position.coerceAtLeast(0L)
+            bytesRemaining = when {
+                knownSize == C.LENGTH_UNSET.toLong() -> dataSpec.length
+                dataSpec.length != C.LENGTH_UNSET.toLong() ->
+                    min(dataSpec.length, (knownSize - currentPosition).coerceAtLeast(0L))
+                else -> (knownSize - currentPosition).coerceAtLeast(0L)
             }
 
             bufferStartOffset = -1L
@@ -105,12 +134,20 @@ class SmbDataSource(
     }
 
     override fun read(target: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (bytesRemaining <= 0L) return C.RESULT_END_OF_INPUT
+        if (length <= 0) return 0
+        if (offset < 0 || offset + length > target.size) {
+            throw IOException("Invalid SMB target read range (offset=$offset, length=$length, size=${target.size})")
+        }
+        if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
-        val toRead = min(length.toLong(), bytesRemaining).toInt()
+        val toRead = if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+            min(length.toLong(), bytesRemaining).toInt()
+        } else {
+            length
+        }
+        if (toRead <= 0) return C.RESULT_END_OF_INPUT
 
-        // Serve directly from 1 MB read-ahead buffer if currentPosition lies inside cached window
+        // Serve directly from read-ahead buffer if currentPosition lies inside cached window
         if (bufferStartOffset >= 0L &&
             currentPosition >= bufferStartOffset &&
             currentPosition < bufferStartOffset + bufferValidLength
@@ -120,13 +157,20 @@ class SmbDataSource(
             val copyLen = min(toRead, avail)
             System.arraycopy(readBuffer, bufIdx, target, offset, copyLen)
             currentPosition += copyLen
-            bytesRemaining -= copyLen
+            if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+                bytesRemaining -= copyLen
+            }
             bytesTransferred(copyLen)
             return copyLen
         }
 
         // Refill read-ahead buffer at currentPosition with automatic reconnect on transient SMB errors
-        val chunkMax = min(readBuffer.size.toLong(), fileSize - currentPosition).toInt()
+        val remainingInFile = if (fileSize != C.LENGTH_UNSET.toLong()) {
+            (fileSize - currentPosition).coerceAtLeast(0L)
+        } else {
+            maxChunkBytes.toLong()
+        }
+        val chunkMax = min(maxChunkBytes.toLong(), remainingInFile).toInt()
         if (chunkMax <= 0) return C.RESULT_END_OF_INPUT
 
         var filled = -1
@@ -143,7 +187,7 @@ class SmbDataSource(
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < 2) {
-                    runCatching { Thread.sleep(250L * (attempt + 1)) }
+                    runCatching { Thread.sleep(200L * (attempt + 1)) }
                     runCatching { openHandle() }
                 }
             }
@@ -154,13 +198,16 @@ class SmbDataSource(
         }
         if (filled <= 0) return C.RESULT_END_OF_INPUT
 
+        val safeFilled = filled.coerceAtMost(readBuffer.size)
         bufferStartOffset = currentPosition
-        bufferValidLength = filled
+        bufferValidLength = safeFilled
 
-        val copyLen = min(toRead, filled)
+        val copyLen = min(toRead, safeFilled)
         System.arraycopy(readBuffer, 0, target, offset, copyLen)
         currentPosition += copyLen
-        bytesRemaining -= copyLen
+        if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+            bytesRemaining -= copyLen
+        }
         bytesTransferred(copyLen)
         return copyLen
     }

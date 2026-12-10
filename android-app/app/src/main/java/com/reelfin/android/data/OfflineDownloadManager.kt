@@ -227,7 +227,11 @@ object OfflineDownloadManager {
                                         safePath,
                                         EnumSet.of(AccessMask.GENERIC_READ),
                                         null,
-                                        EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+                                        EnumSet.of(
+                                            SMB2ShareAccess.FILE_SHARE_READ,
+                                            SMB2ShareAccess.FILE_SHARE_WRITE,
+                                            SMB2ShareAccess.FILE_SHARE_DELETE
+                                        ),
                                         SMB2CreateDisposition.FILE_OPEN,
                                         EnumSet.of(SMB2CreateOptions.FILE_SEQUENTIAL_ONLY)
                                     )

@@ -218,7 +218,8 @@ data class UserItemData(
     @SerializedName("PlaybackPositionTicks") val playbackPositionTicks: Long = 0L,
     @SerializedName("PlayedPercentage") val playedPercentage: Double = 0.0,
     @SerializedName("IsFavorite") val isFavorite: Boolean = false,
-    @SerializedName("Played") val played: Boolean = false
+    @SerializedName("Played") val played: Boolean = false,
+    @SerializedName("UnplayedItemCount") val unplayedItemCount: Int? = null
 )
 
 data class PlaybackProgressPayload(
