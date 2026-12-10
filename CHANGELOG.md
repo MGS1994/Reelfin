@@ -2,6 +2,11 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.18.0 (2026-12-10)
+
+- fix(smb): update smbj protocol and file info APIs (`64ac726`)
+- feat(media): enhance Jellyfin series playback states and SMB streaming reliability (`0515841`)
+
 ## v0.17.0 (2026-12-09)
 
 - refactor(ui): update navigation focus handling and theme colors (`6040c44`)
