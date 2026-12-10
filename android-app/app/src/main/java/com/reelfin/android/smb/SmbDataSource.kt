@@ -7,7 +7,6 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.msfscc.fileinformation.FileAllInformation
 import com.hierynomus.msfscc.fileinformation.FileStandardInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
@@ -63,7 +62,7 @@ class SmbDataSource(
         val conn = smbClient.connect(share.host.trim(), share.port)
         connection = conn
 
-        val negotiatedMax = runCatching { conn.connectionInfo.maxReadSize }.getOrDefault(readBuffer.size)
+        val negotiatedMax = runCatching { conn.negotiatedProtocol.maxReadSize }.getOrDefault(readBuffer.size)
         maxChunkBytes = negotiatedMax.coerceIn(64 * 1024, readBuffer.size)
 
         val sess = conn.authenticate(SmbClientManager.buildAuth(share))
@@ -94,7 +93,7 @@ class SmbDataSource(
             stdLen
         } else {
             runCatching {
-                file.getFileInformation(FileAllInformation::class.java).standardInformation.endOfFile
+                file.fileInformation.standardInformation.endOfFile
             }.getOrDefault(0L)
         }
         fileSize = if (resolvedLen > 0L) resolvedLen else C.LENGTH_UNSET.toLong()
