@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -232,7 +233,12 @@ internal fun BoxScope.PlayerSkipSegmentPill(
     segment: SkipSegment?,
     visible: Boolean,
     showHud: Boolean,
-    onSkip: (SkipSegment) -> Unit
+    onSkip: (SkipSegment) -> Unit,
+    isTv: Boolean = false,
+    skipFocusRequester: FocusRequester = remember { FocusRequester() },
+    downFocusRequester: FocusRequester? = null,
+    leftFocusRequester: FocusRequester? = null,
+    onFocusChanged: (Boolean) -> Unit = {}
 ) {
     AnimatedVisibility(
         visible = visible && segment != null,
@@ -240,38 +246,62 @@ internal fun BoxScope.PlayerSkipSegmentPill(
         exit = fadeOut(),
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 24.dp, bottom = if (showHud) 122.dp else 44.dp)
+            .padding(
+                end = if (isTv) 32.dp else 24.dp,
+                bottom = if (showHud) (if (isTv) 152.dp else 122.dp) else 44.dp
+            )
     ) {
         if (segment != null) {
-            Surface(
-                color = GlassSurface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.2.dp, CinemaAmber.copy(alpha = 0.72f)),
-                modifier = Modifier.bouncyClickable(
-                    scaleDown = 0.94f,
-                    focusShape = RoundedCornerShape(14.dp),
-                    focusScale = 1.06f
+            if (isTv) {
+                TvPlayerPillButton(
+                    icon = Icons.Default.SkipNext,
+                    label = segment.type.buttonLabel,
+                    active = true,
+                    modifier = Modifier
+                        .focusRequester(skipFocusRequester)
+                        .onFocusChanged { onFocusChanged(it.isFocused) }
+                        .focusProperties {
+                            right = FocusRequester.Cancel
+                            if (showHud && downFocusRequester != null) {
+                                down = downFocusRequester
+                            }
+                            if (showHud && leftFocusRequester != null) {
+                                left = leftFocusRequester
+                            }
+                        },
+                    onClick = { onSkip(segment) }
+                )
+            } else {
+                Surface(
+                    color = GlassSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.2.dp, CinemaAmber.copy(alpha = 0.72f)),
+                    modifier = Modifier.bouncyClickable(
+                        scaleDown = 0.94f,
+                        focusShape = RoundedCornerShape(14.dp),
+                        focusScale = 1.06f
+                    ) {
+                        onSkip(segment)
+                    }
                 ) {
-                    onSkip(segment)
-                }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = segment.type.buttonLabel,
-                        tint = CinemaAmber,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = segment.type.buttonLabel,
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = segment.type.buttonLabel,
+                            tint = CinemaAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = segment.type.buttonLabel,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -286,7 +316,11 @@ internal fun BoxScope.PlayerUpNextCard(
     autoPlayEnabled: Boolean,
     countdownSec: Int,
     onPlayNow: (UnifiedMediaItem) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    isTv: Boolean = false,
+    playNowFocusRequester: FocusRequester = remember { FocusRequester() },
+    cancelFocusRequester: FocusRequester = remember { FocusRequester() },
+    onFocusChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     AnimatedVisibility(
@@ -295,14 +329,19 @@ internal fun BoxScope.PlayerUpNextCard(
         exit = fadeOut(),
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 24.dp, bottom = if (showHud) 118.dp else 36.dp)
+            .padding(
+                end = if (isTv) 32.dp else 24.dp,
+                bottom = if (showHud) (if (isTv) 152.dp else 118.dp) else 36.dp
+            )
     ) {
         if (nextEpisode != null) {
             Surface(
                 color = GlassSurface,
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, HairlineBorder),
-                modifier = Modifier.widthIn(min = 280.dp, max = 360.dp)
+                modifier = Modifier
+                    .widthIn(min = 280.dp, max = 380.dp)
+                    .onFocusChanged { onFocusChanged(it.hasFocus) }
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -364,7 +403,6 @@ internal fun BoxScope.PlayerUpNextCard(
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    val isTv = LocalIsTv.current
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -374,12 +412,24 @@ internal fun BoxScope.PlayerUpNextCard(
                                 icon = Icons.Default.PlayArrow,
                                 label = "Play Now",
                                 active = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(playNowFocusRequester)
+                                    .focusProperties {
+                                        left = FocusRequester.Cancel
+                                        right = cancelFocusRequester
+                                    },
                                 onClick = { onPlayNow(nextEpisode) }
                             )
                             TvPlayerPillButton(
                                 icon = Icons.Default.Close,
                                 label = "Cancel",
+                                modifier = Modifier
+                                    .focusRequester(cancelFocusRequester)
+                                    .focusProperties {
+                                        left = playNowFocusRequester
+                                        right = FocusRequester.Cancel
+                                    },
                                 onClick = onCancel
                             )
                         } else {
@@ -457,6 +507,8 @@ internal fun PlayerCinemaHud(
     streamFocusRequester: FocusRequester,
     subtitlesFocusRequester: FocusRequester,
     infoFocusRequester: FocusRequester,
+    skipPillFocusRequester: FocusRequester? = null,
+    isSkipPillVisible: Boolean = false,
     onHudFocusActivity: () -> Unit,
     onTvScrubStep: (Int) -> Unit,
     onTvScrubCommit: () -> Unit,
@@ -661,7 +713,7 @@ internal fun PlayerCinemaHud(
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 28.dp else 42.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 42.dp)
                 ) {
                     if (isTv) {
                         TvPlayerTransportButton(
@@ -706,7 +758,11 @@ internal fun PlayerCinemaHud(
                                 .focusProperties {
                                     up = aspectFocusRequester
                                     left = playPauseFocusRequester
-                                    right = FocusRequester.Cancel
+                                    right = if (isSkipPillVisible && skipPillFocusRequester != null) {
+                                        skipPillFocusRequester
+                                    } else {
+                                        FocusRequester.Cancel
+                                    }
                                     down = timelineFocusRequester
                                 },
                             onClick = { onSeekByDelta(skipForwardSeconds * 1000L) }
@@ -924,7 +980,11 @@ internal fun PlayerCinemaHud(
                                     modifier = Modifier
                                         .focusRequester(infoFocusRequester)
                                         .focusProperties {
-                                            up = timelineFocusRequester
+                                            up = if (isSkipPillVisible && skipPillFocusRequester != null) {
+                                                skipPillFocusRequester
+                                            } else {
+                                                timelineFocusRequester
+                                            }
                                             down = FocusRequester.Cancel
                                             left = subtitlesFocusRequester
                                             right = FocusRequester.Cancel
@@ -1401,8 +1461,8 @@ internal fun TvPlayerTransportButton(
 
     val scale by animateFloatAsState(
         targetValue = when {
-            pressed -> 0.93f
-            focused -> 1.10f
+            pressed -> 0.94f
+            focused -> 1.07f
             else -> 1f
         },
         animationSpec = spring(
@@ -1423,6 +1483,7 @@ internal fun TvPlayerTransportButton(
         targetValue = if (focused) ObsidianBg else Color.White,
         label = "tvTransportFg"
     )
+    val shape = RoundedCornerShape(if (isPrimary) 16.dp else 14.dp)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1431,12 +1492,12 @@ internal fun TvPlayerTransportButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(22.dp))
+            .clip(shape)
             .background(bgColor)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
+                width = if (focused) 2.dp else 1.dp,
                 color = if (focused) FocusHaloWhite else Color.White.copy(alpha = 0.22f),
-                shape = RoundedCornerShape(22.dp)
+                shape = shape
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -1444,21 +1505,21 @@ internal fun TvPlayerTransportButton(
                 onClick = onClick
             )
             .padding(
-                horizontal = if (isPrimary) 24.dp else 18.dp,
-                vertical = if (isPrimary) 14.dp else 12.dp
+                horizontal = if (isPrimary) 16.dp else 12.dp,
+                vertical = if (isPrimary) 9.dp else 7.dp
             )
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = fgColor,
-            modifier = Modifier.size(if (isPrimary) 40.dp else 30.dp)
+            modifier = Modifier.size(if (isPrimary) 26.dp else 20.dp)
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = label,
             color = fgColor,
-            fontSize = if (isPrimary) 13.sp else 12.sp,
+            fontSize = if (isPrimary) 11.sp else 10.sp,
             fontWeight = if (focused || isPrimary) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1
         )

@@ -107,7 +107,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.ArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -119,6 +121,7 @@ fun PlayerScreen(
     playbackPreferences: PlaybackPreferences = PlaybackPreferences(),
     onUpdatePreferences: (PlaybackPreferences) -> Unit = {},
     onPlayNext: ((UnifiedMediaItem) -> Unit)? = null,
+    onPlaybackCompleted: (UnifiedMediaItem) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -136,6 +139,9 @@ fun PlayerScreen(
     val streamFocusRequester = remember { FocusRequester() }
     val subtitlesFocusRequester = remember { FocusRequester() }
     val infoFocusRequester = remember { FocusRequester() }
+    val skipPillFocusRequester = remember { FocusRequester() }
+    val upNextPlayFocusRequester = remember { FocusRequester() }
+    val upNextCancelFocusRequester = remember { FocusRequester() }
 
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -191,9 +197,9 @@ fun PlayerScreen(
     var matchedDisplayHz by remember(initialItem.id) { mutableStateOf<Float?>(null) }
     val audioBoostController = remember { AudioBoostController() }
 
-    // Live ExoPlayer tracks & telemetry
-    var embeddedAudioTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
-    var embeddedSubtitleTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
+    // Live ExoPlayer tracks & telemetry (scoped per episode so previous episode tracks never leak)
+    var embeddedAudioTracks by remember(initialItem.id) { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
+    var embeddedSubtitleTracks by remember(initialItem.id) { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
     var telemetry by remember(initialItem.id) {
         mutableStateOf(
             LiveMediaTelemetry(
@@ -211,16 +217,18 @@ fun PlayerScreen(
     var videoWidth by remember { mutableIntStateOf(16) }
     var videoHeight by remember { mutableIntStateOf(9) }
 
+    // Session-persistent preferences kept across consecutive episodes
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var resizeModeIndex by remember { mutableIntStateOf(0) }
     var isLandscape by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var showHud by remember { mutableStateOf(true) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
-    var drawerTab by remember { mutableStateOf<PlayerDrawerTab?>(null) }
+    var drawerTab by remember(initialItem.id) { mutableStateOf<PlayerDrawerTab?>(null) }
     var trackSubTab by remember { mutableIntStateOf(0) }
     var showElapsedTime by remember { mutableStateOf(false) }
     var toastLabel by remember { mutableStateOf<String?>(null) }
+    var lastLoadedItemId by remember { mutableStateOf<String?>(null) }
 
     val skipBackSeconds = playbackPreferences.skipBackSeconds.coerceIn(5, 60)
     val skipForwardSeconds = playbackPreferences.skipForwardSeconds.coerceIn(5, 60)
@@ -230,7 +238,7 @@ fun PlayerScreen(
     var sleepEndMs by remember { mutableLongStateOf(0L) }
     var sleepRemainingMin by remember { mutableIntStateOf(0) }
 
-    // Playback state
+    // Playback state (per-episode values keyed on initialItem.id)
     val initialStartPosMs = remember(initialItem.id) {
         if (!initialItem.isPlayed && initialItem.playbackPositionSeconds > 10) {
             initialItem.playbackPositionSeconds * 1000L
@@ -243,21 +251,32 @@ fun PlayerScreen(
     var positionMs by remember(initialItem.id) { mutableLongStateOf(initialStartPosMs) }
     var bufferedMs by remember(initialItem.id) { mutableLongStateOf(0L) }
     var durationMs by remember(initialItem.id) { mutableLongStateOf(initialItem.runtimeSeconds * 1000L) }
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubPositionMs by remember { mutableLongStateOf(0L) }
+    var isScrubbing by remember(initialItem.id) { mutableStateOf(false) }
+    var scrubPositionMs by remember(initialItem.id) { mutableLongStateOf(0L) }
     var scrubOriginMs by remember(initialItem.id) { mutableLongStateOf(0L) }
-    var scrubStreakCount by remember { mutableIntStateOf(0) }
-    var scrubLastDir by remember { mutableIntStateOf(0) }
-    var scrubLastEventMs by remember { mutableLongStateOf(0L) }
-    var scrubStepLabel by remember { mutableStateOf("") }
+    var scrubStreakCount by remember(initialItem.id) { mutableIntStateOf(0) }
+    var scrubLastDir by remember(initialItem.id) { mutableIntStateOf(0) }
+    var scrubLastEventMs by remember(initialItem.id) { mutableLongStateOf(0L) }
+    var scrubStepLabel by remember(initialItem.id) { mutableStateOf("") }
     var scrubCommitJob by remember { mutableStateOf<Job?>(null) }
-    var lastOpenedDrawerTab by remember { mutableStateOf<PlayerDrawerTab?>(null) }
-    var pendingFocusTimeline by remember { mutableStateOf(false) }
-    var playerError by remember { mutableStateOf<String?>(null) }
+    var lastOpenedDrawerTab by remember(initialItem.id) { mutableStateOf<PlayerDrawerTab?>(null) }
+    var pendingFocusTimeline by remember(initialItem.id) { mutableStateOf(false) }
+    var dismissedSkipSegmentKey by remember(initialItem.id) { mutableStateOf<String?>(null) }
+    var skipPillFocused by remember(initialItem.id) { mutableStateOf(false) }
+    var upNextFocused by remember(initialItem.id) { mutableStateOf(false) }
+    var sleepEndedPlayback by remember(initialItem.id) { mutableStateOf(false) }
+    var completionExitTriggered by remember(initialItem.id) { mutableStateOf(false) }
+    var playerError by remember(initialItem.id) { mutableStateOf<String?>(null) }
 
-    // Atomic live snapshots so FFmpeg toggle preserves position AND exit persistence always has exact latest values
+    // Per-episode atomic snapshots so DisposableEffect(initialItem.id) flushes THIS episode's exact metadata on switch
     val latestPositionRef = remember(initialItem.id) { AtomicLong(initialStartPosMs) }
     val latestDurationRef = remember(initialItem.id) { AtomicLong(initialItem.runtimeSeconds * 1000L) }
+    val itemJfRef = remember(initialItem.id) { AtomicReference(initialItem.jellyfinItem) }
+    val itemMediaSourceIdRef = remember(initialItem.id) {
+        AtomicReference(initialItem.jellyfinItem?.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: initialItem.jellyfinItem?.id)
+    }
+    val itemPlaySessionIdRef = remember(initialItem.id) { AtomicReference<String?>(null) }
+    val itemWasTranscodingRef = remember(initialItem.id) { AtomicBoolean(false) }
 
     // Volume & Brightness state
     val maxMusicVol = remember(audioManager) {
@@ -320,59 +339,11 @@ fun PlayerScreen(
         hudInteractionTick++
     }
 
-    fun handlePlayerBack() {
-        when {
-            drawerTab != null -> drawerTab = null
-            isScrubbing -> cancelTvTimelineScrub()
-            isLocked -> {
-                showHud = true
-                hudInteractionTick++
-            }
-            isTv && showHud -> showHud = false
-            else -> onBack()
-        }
-    }
-
-    BackHandler { handlePlayerBack() }
-
     // Cancel any pending scrub debounce if item changes or player leaves composition
     DisposableEffect(initialItem.id) {
         onDispose {
             scrubCommitJob?.cancel()
             scrubCommitJob = null
-        }
-    }
-
-    // Keep TV remote focus anchored cleanly between root (HUD hidden), timeline, restored drawer button, and Play/Pause
-    LaunchedEffect(isTv, showHud, drawerTab, playerError) {
-        if (isTv && drawerTab == null && playerError == null) {
-            withFrameNanos { }
-            delay(45)
-            if (showHud) {
-                val target = when {
-                    pendingFocusTimeline -> {
-                        pendingFocusTimeline = false
-                        timelineFocusRequester
-                    }
-                    lastOpenedDrawerTab != null -> {
-                        val restoreTab = lastOpenedDrawerTab
-                        lastOpenedDrawerTab = null
-                        when (restoreTab) {
-                            PlayerDrawerTab.SETTINGS -> settingsFocusRequester
-                            PlayerDrawerTab.SPEED -> speedFocusRequester
-                            PlayerDrawerTab.SLEEP -> sleepFocusRequester
-                            PlayerDrawerTab.TRACKS -> subtitlesFocusRequester
-                            PlayerDrawerTab.INFO -> infoFocusRequester
-                            null -> playPauseFocusRequester
-                        }
-                    }
-                    else -> playPauseFocusRequester
-                }
-                runCatching { target.requestFocus() }
-            } else {
-                pendingFocusTimeline = false
-                runCatching { rootFocusRequester.requestFocus() }
-            }
         }
     }
 
@@ -643,6 +614,14 @@ fun PlayerScreen(
     val latestExoPlayer by rememberUpdatedState(exoPlayer)
     val hlsAudioKey = if (!isOffline && !isSmb && effectiveProfile.isHls) selectedServerAudioIndex else null
 
+    // Keep THIS episode's own atomic snapshots synced without leaking into other episodes during transitions
+    LaunchedEffect(initialItem.id, jfItem, activeMediaSourceId, activePlaySessionId, effectiveProfile) {
+        itemJfRef.set(jfItem ?: initialItem.jellyfinItem)
+        itemMediaSourceIdRef.set(activeMediaSourceId)
+        itemPlaySessionIdRef.set(activePlaySessionId)
+        itemWasTranscodingRef.set(effectiveProfile.isHls)
+    }
+
     // Load Offline Local File, SMB2/SMB3 stream, OR Jellyfin Direct / Server-Negotiated HLS stream
     LaunchedEffect(
         initialItem.id,
@@ -654,16 +633,28 @@ fun PlayerScreen(
         directEndpointStage,
         retryCounter
     ) {
+        val isEpisodeSwitch = lastLoadedItemId != initialItem.id
+        lastLoadedItemId = initialItem.id
+        if (isEpisodeSwitch) {
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+            exoPlayer.playWhenReady = true
+        }
+
         playerError = null
         playerErrorDetail = null
         isBuffering = true
         isPlaybackEnded = false
 
-        val resumeTarget = maxOf(
-            exoPlayer.currentPosition.coerceAtLeast(0L),
-            latestPositionRef.get().coerceAtLeast(0L),
-            positionMs.coerceAtLeast(0L)
-        )
+        val resumeTarget = if (isEpisodeSwitch) {
+            initialStartPosMs
+        } else {
+            maxOf(
+                exoPlayer.currentPosition.coerceAtLeast(0L),
+                latestPositionRef.get().coerceAtLeast(0L),
+                positionMs.coerceAtLeast(0L)
+            )
+        }
 
         if (isOffline) {
             val localPath = initialItem.localFilePath
@@ -929,9 +920,17 @@ fun PlayerScreen(
         }
     }
 
-    // Effect A (keyed on exoPlayer): listener attachment + ExoPlayer instance teardown ONLY.
-    // Deliberately does NOT call reportPlaybackStopped so toggling FFmpeg Mode mid-playback never kills the Jellyfin session.
+    // Effect A (keyed on exoPlayer): owns ExoPlayer + AudioBoost teardown ONLY.
+    // Declared before Effect B/C so Compose LIFO disposal flushes progress & detaches listener before release().
     DisposableEffect(exoPlayer) {
+        onDispose {
+            audioBoostController.release()
+            exoPlayer.release()
+        }
+    }
+
+    // Effect B (keyed on exoPlayer + initialItem.id): attaches listener bound to THIS episode's state & refs.
+    DisposableEffect(exoPlayer, initialItem.id) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
@@ -944,11 +943,23 @@ fun PlayerScreen(
                         latestDurationRef.set(exoPlayer.duration)
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
-                    isPlaybackEnded = true
+                    val finalDur = maxOf(
+                        exoPlayer.duration.coerceAtLeast(0L),
+                        durationMs,
+                        latestDurationRef.get()
+                    )
+                    if (finalDur > 0L) {
+                        durationMs = finalDur
+                        latestDurationRef.set(finalDur)
+                        positionMs = finalDur
+                        latestPositionRef.set(finalDur)
+                    }
                     if (sleepOption.endOfVideo) {
+                        sleepEndedPlayback = true
                         exoPlayer.pause()
                         sleepOption = SleepTimerOption.OFF
                     }
+                    isPlaybackEnded = true
                     if (isTv) {
                         PlaybackPersistenceCoordinator.removeWatchNextAsync(context, initialItem.id)
                     }
@@ -1218,28 +1229,23 @@ fun PlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            // Snapshot exact position/duration right before releasing this player instance
-            val posSnapshot = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val posSnapshot = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
             if (posSnapshot > 0L) latestPositionRef.set(posSnapshot)
-            val durSnapshot = exoPlayer.duration.coerceAtLeast(0L)
+            val durSnapshot = runCatching { exoPlayer.duration.coerceAtLeast(0L) }.getOrDefault(0L)
             if (durSnapshot > 0L) latestDurationRef.set(durSnapshot)
-
-            audioBoostController.release()
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
         }
     }
 
-    // Effect B (keyed on initialItem.id): genuine player exit / episode transition ONLY.
-    // Dispatches final resume position & Jellyfin reportPlaybackStopped onto an application-lifetime scope
-    // that is never cancelled when PlayerScreen leaves composition.
+    // Effect C (keyed on initialItem.id): genuine player exit OR episode transition.
+    // Reads THIS episode's own AtomicReference snapshots so switching E8 -> E9 flushes E8's exact stop/watched state.
     DisposableEffect(initialItem.id) {
         onDispose {
             val livePos = runCatching { latestExoPlayer.currentPosition }.getOrDefault(0L)
             val liveDur = runCatching { latestExoPlayer.duration }.getOrDefault(0L)
-            val finalPos = maxOf(livePos, latestPositionRef.get(), positionMs).coerceAtLeast(0L)
-            val finalDur = maxOf(liveDur, latestDurationRef.get(), durationMs).coerceAtLeast(0L)
-            val currentJf = latestJfItem
+            val finalPos = maxOf(livePos, latestPositionRef.get()).coerceAtLeast(0L)
+            val finalDur = maxOf(liveDur, latestDurationRef.get()).coerceAtLeast(0L)
+            val currentJf = itemJfRef.get()
             PlaybackPersistenceCoordinator.persistExit(
                 context = context,
                 itemId = initialItem.id,
@@ -1250,11 +1256,11 @@ fun PlayerScreen(
                 durationMs = finalDur,
                 jellyfinSession = latestJellyfinSession,
                 jellyfinItemId = currentJf?.id,
-                mediaSourceId = latestMediaSourceId
+                mediaSourceId = itemMediaSourceIdRef.get()
                     ?: currentJf?.primaryMediaSource?.id?.takeIf { it.isNotBlank() }
                     ?: currentJf?.id,
-                playSessionId = latestPlaySessionId,
-                wasTranscoding = latestEffectiveProfile.isHls
+                playSessionId = itemPlaySessionIdRef.get(),
+                wasTranscoding = itemWasTranscodingRef.get()
             )
         }
     }
@@ -1268,6 +1274,7 @@ fun PlayerScreen(
     val activeSkipSegment = remember(skipSegments, displayedPos) {
         skipSegments.firstOrNull { seg -> displayedPos in seg.startMs..(seg.endMs - 1_000L) }
     }
+    val activeSkipKey = activeSkipSegment?.let { "${it.type.name}:${it.startMs}" }
 
     LaunchedEffect(activeSkipSegment, playbackPreferences.autoSkipIntro, autoSkippedIntro) {
         val seg = activeSkipSegment
@@ -1280,11 +1287,92 @@ fun PlayerScreen(
         }
     }
 
-    val showUpNext = !isInPipMode && nextEpisode != null && onPlayNext != null && !upNextDismissed && (
+    val showUpNext = !isInPipMode && !sleepEndedPlayback && nextEpisode != null && onPlayNext != null && !upNextDismissed && (
         isPlaybackEnded ||
             (durationMs > 60_000L && remainingMs in 1L..15_000L) ||
             activeSkipSegment?.type == SkipSegmentType.OUTRO
         )
+
+    // Auto-close player immediately on movie or final-episode completion (or when Up Next is dismissed / sleep ends)
+    LaunchedEffect(initialItem.id, isPlaybackEnded, nextEpisode, upNextDismissed, sleepEndedPlayback) {
+        val shouldAutoClose = isPlaybackEnded &&
+            (nextEpisode == null || onPlayNext == null || upNextDismissed || sleepEndedPlayback)
+        if (shouldAutoClose && !completionExitTriggered) {
+            completionExitTriggered = true
+            onPlaybackCompleted(initialItem)
+        }
+    }
+    val isUpNextVisible = showUpNext && !isLocked && drawerTab == null && !isInPipMode && playerError == null
+    val isSkipPillVisible = activeSkipSegment != null &&
+        activeSkipKey != dismissedSkipSegmentKey &&
+        !showUpNext &&
+        !isLocked &&
+        drawerTab == null &&
+        !isInPipMode &&
+        playerError == null
+
+    fun handlePlayerBack() {
+        when {
+            drawerTab != null -> drawerTab = null
+            isScrubbing -> cancelTvTimelineScrub()
+            isTv && isSkipPillVisible && skipPillFocused && !showHud -> {
+                dismissedSkipSegmentKey = activeSkipKey
+                skipPillFocused = false
+            }
+            isTv && isUpNextVisible && upNextFocused -> {
+                upNextDismissed = true
+                upNextFocused = false
+            }
+            isLocked -> {
+                showHud = true
+                hudInteractionTick++
+            }
+            isTv && showHud -> showHud = false
+            else -> onBack()
+        }
+    }
+
+    BackHandler { handlePlayerBack() }
+
+    // Unified TV focus handoff across Root, Skip Intro/Credits, Up Next, Timeline, and HUD
+    LaunchedEffect(isTv, showHud, drawerTab, playerError, isSkipPillVisible, isUpNextVisible, isScrubbing) {
+        if (!isTv || drawerTab != null || playerError != null) return@LaunchedEffect
+        if (!isSkipPillVisible) skipPillFocused = false
+        if (!isUpNextVisible) upNextFocused = false
+        if (isScrubbing) return@LaunchedEffect
+
+        withFrameNanos { }
+        delay(50)
+        val target = when {
+            isUpNextVisible && !showHud -> upNextPlayFocusRequester
+            isSkipPillVisible && !showHud -> skipPillFocusRequester
+            showHud -> when {
+                pendingFocusTimeline -> {
+                    pendingFocusTimeline = false
+                    timelineFocusRequester
+                }
+                lastOpenedDrawerTab != null -> {
+                    val restoreTab = lastOpenedDrawerTab
+                    lastOpenedDrawerTab = null
+                    when (restoreTab) {
+                        PlayerDrawerTab.SETTINGS -> settingsFocusRequester
+                        PlayerDrawerTab.SPEED -> speedFocusRequester
+                        PlayerDrawerTab.SLEEP -> sleepFocusRequester
+                        PlayerDrawerTab.TRACKS -> subtitlesFocusRequester
+                        PlayerDrawerTab.INFO -> infoFocusRequester
+                        null -> playPauseFocusRequester
+                    }
+                }
+                isUpNextVisible -> upNextPlayFocusRequester
+                else -> playPauseFocusRequester
+            }
+            else -> {
+                pendingFocusTimeline = false
+                rootFocusRequester
+            }
+        }
+        runCatching { target.requestFocus() }
+    }
 
     LaunchedEffect(showUpNext, playbackPreferences.autoPlayNextEpisode, initialItem.id) {
         if (showUpNext && playbackPreferences.autoPlayNextEpisode) {
@@ -1445,7 +1533,9 @@ fun PlayerScreen(
                         } else false
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        if (isTv && isScrubbing && pendingFocusTimeline) {
+                        if (isTv && (skipPillFocused || upNextFocused)) {
+                            false
+                        } else if (isTv && isScrubbing && pendingFocusTimeline) {
                             commitTvTimelineScrub()
                             true
                         } else if (!showHud && drawerTab == null && playerError == null) {
@@ -1456,7 +1546,9 @@ fun PlayerScreen(
                         } else false
                     }
                     Key.DirectionLeft -> {
-                        if (isTv && isScrubbing && pendingFocusTimeline) {
+                        if (isTv && upNextFocused) {
+                            false
+                        } else if (isTv && isScrubbing && pendingFocusTimeline) {
                             stepTvTimelineScrub(-1)
                             true
                         } else if (!showHud && drawerTab == null && playerError == null) {
@@ -1474,7 +1566,9 @@ fun PlayerScreen(
                         }
                     }
                     Key.DirectionRight -> {
-                        if (isTv && isScrubbing && pendingFocusTimeline) {
+                        if (isTv && upNextFocused) {
+                            false
+                        } else if (isTv && isScrubbing && pendingFocusTimeline) {
                             stepTvTimelineScrub(1)
                             true
                         } else if (!showHud && drawerTab == null && playerError == null) {
@@ -1598,29 +1692,6 @@ fun PlayerScreen(
             onApplyVolume = ::applyVolumeFraction
         )
 
-        PlayerSkipSegmentPill(
-            segment = activeSkipSegment,
-            visible = !showUpNext && !isLocked && drawerTab == null && !isInPipMode && playerError == null,
-            showHud = showHud,
-            onSkip = { seg ->
-                exoPlayer.seekTo(seg.endMs)
-                positionMs = seg.endMs
-                latestPositionRef.set(seg.endMs)
-                toastLabel = seg.type.buttonLabel
-                hudInteractionTick++
-            }
-        )
-
-        PlayerUpNextCard(
-            nextEpisode = nextEpisode,
-            visible = showUpNext && !isLocked && drawerTab == null,
-            showHud = showHud,
-            autoPlayEnabled = playbackPreferences.autoPlayNextEpisode,
-            countdownSec = upNextCountdownSec,
-            onPlayNow = { next -> onPlayNext?.invoke(next) },
-            onCancel = { upNextDismissed = true }
-        )
-
         PlayerCinemaHud(
             visible = showHud && playerError == null && !isInPipMode && !(isTv && drawerTab != null),
             isTv = isTv,
@@ -1656,6 +1727,8 @@ fun PlayerScreen(
             streamFocusRequester = streamFocusRequester,
             subtitlesFocusRequester = subtitlesFocusRequester,
             infoFocusRequester = infoFocusRequester,
+            skipPillFocusRequester = skipPillFocusRequester,
+            isSkipPillVisible = isSkipPillVisible,
             onHudFocusActivity = { hudInteractionTick++ },
             onTvScrubStep = ::stepTvTimelineScrub,
             onTvScrubCommit = ::commitTvTimelineScrub,
@@ -1703,6 +1776,51 @@ fun PlayerScreen(
                 if (isScrubbing) commitTvTimelineScrub()
                 lastOpenedDrawerTab = tab
                 drawerTab = tab
+            }
+        )
+
+        PlayerSkipSegmentPill(
+            segment = activeSkipSegment,
+            visible = isSkipPillVisible,
+            showHud = showHud,
+            isTv = isTv,
+            skipFocusRequester = skipPillFocusRequester,
+            downFocusRequester = timelineFocusRequester,
+            leftFocusRequester = playPauseFocusRequester,
+            onFocusChanged = { focused ->
+                skipPillFocused = focused
+                if (focused && showHud) hudInteractionTick++
+            },
+            onSkip = { seg ->
+                exoPlayer.seekTo(seg.endMs)
+                positionMs = seg.endMs
+                latestPositionRef.set(seg.endMs)
+                skipPillFocused = false
+                toastLabel = seg.type.buttonLabel
+                hudInteractionTick++
+            }
+        )
+
+        PlayerUpNextCard(
+            nextEpisode = nextEpisode,
+            visible = isUpNextVisible,
+            showHud = showHud,
+            autoPlayEnabled = playbackPreferences.autoPlayNextEpisode,
+            countdownSec = upNextCountdownSec,
+            isTv = isTv,
+            playNowFocusRequester = upNextPlayFocusRequester,
+            cancelFocusRequester = upNextCancelFocusRequester,
+            onFocusChanged = { focused ->
+                upNextFocused = focused
+                if (focused && showHud) hudInteractionTick++
+            },
+            onPlayNow = { next ->
+                upNextFocused = false
+                onPlayNext?.invoke(next)
+            },
+            onCancel = {
+                upNextFocused = false
+                upNextDismissed = true
             }
         )
 

@@ -20,6 +20,7 @@ import com.reelfin.android.data.SmbShareConfig
 import com.reelfin.android.data.UnifiedMediaItem
 import com.reelfin.android.data.UnifiedMediaMapper
 import com.reelfin.android.data.UpdateDownloadProgress
+import com.reelfin.android.player.PlaybackPersistenceCoordinator
 import com.reelfin.android.smb.IndexedSmbFolder
 import com.reelfin.android.smb.OfflineDownloadRecord
 import com.reelfin.android.smb.SmbCatalogDatabase
@@ -31,9 +32,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class NavTab(val id: String, val label: String) {
     Home("home", "Home"),
@@ -544,6 +547,195 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
     fun exitPlayback() {
         _uiState.update { it.copy(activePlayback = null) }
         refreshLibrary()
+    }
+
+    fun completePlayback(finishedItem: UnifiedMediaItem) {
+        val currentState = _uiState.value
+        val cachedTarget = resolveDetailTargetFromCache(currentState, finishedItem)
+        val optimisticTarget = cachedTarget?.let { applyOptimisticWatched(it, finishedItem) }
+            ?: if (finishedItem.type != "Episode") {
+                finishedItem.copy(
+                    isPlayed = true,
+                    playbackPositionSeconds = finishedItem.runtimeSeconds,
+                    playedPercentage = 100.0
+                )
+            } else null
+
+        // Subscribe BEFORE clearing activePlayback so fast local/SMB exit persistence emissions aren't missed
+        val persistenceAwaitJob = viewModelScope.launch(Dispatchers.IO) {
+            withTimeoutOrNull(2_500L) {
+                PlaybackPersistenceCoordinator.persistedItemIds.first { it == finishedItem.id }
+            }
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                activePlayback = null,
+                showDownloadsScreen = false,
+                selectedItem = optimisticTarget ?: state.selectedItem
+            )
+        }
+
+        val targetDetailId = optimisticTarget?.id
+        viewModelScope.launch {
+            var resolvedTarget = optimisticTarget
+            if (resolvedTarget == null) {
+                resolvedTarget = resolveDetailTargetAsync(finishedItem)
+                    ?: finishedItem.copy(
+                        isPlayed = true,
+                        playbackPositionSeconds = finishedItem.runtimeSeconds,
+                        playedPercentage = 100.0
+                    )
+                _uiState.update { state ->
+                    if (state.activePlayback == null && state.selectedItem == null) {
+                        state.copy(selectedItem = resolvedTarget)
+                    } else state
+                }
+            }
+
+            persistenceAwaitJob.join()
+            refreshLibrary()
+
+            val detailToRefresh = resolvedTarget ?: return@launch
+            val expectedId = targetDetailId ?: detailToRefresh.id
+            val refreshedDetail = fetchFreshDetailItem(detailToRefresh)
+            if (refreshedDetail != null) {
+                _uiState.update { state ->
+                    if (state.activePlayback == null && state.selectedItem?.id == expectedId) {
+                        state.copy(selectedItem = refreshedDetail)
+                    } else state
+                }
+            }
+        }
+    }
+
+    private fun resolveDetailTargetFromCache(
+        state: ReelFinUiState,
+        finishedItem: UnifiedMediaItem
+    ): UnifiedMediaItem? {
+        val existing = state.selectedItem
+        if (existing != null && itemMatchesDetailTarget(existing, finishedItem)) {
+            return existing
+        }
+        return if (finishedItem.type == "Episode") {
+            val jfSeriesId = finishedItem.jellyfinItem?.seriesId
+            val smbKey = finishedItem.smbSeriesKey
+            state.libraryItems.firstOrNull { candidate ->
+                candidate.type == "Series" && (
+                    (jfSeriesId != null && (candidate.id == "jf:$jfSeriesId" || candidate.jellyfinItem?.id == jfSeriesId)) ||
+                        (smbKey != null && candidate.smbSeriesKey == smbKey) ||
+                        candidate.smbEpisodes.any { it.id == finishedItem.id } ||
+                        (!finishedItem.seriesName.isNullOrBlank() && candidate.name.equals(finishedItem.seriesName, ignoreCase = true))
+                    )
+            }
+        } else {
+            state.libraryItems.firstOrNull { it.id == finishedItem.id }
+        }
+    }
+
+    private fun itemMatchesDetailTarget(
+        detailCandidate: UnifiedMediaItem,
+        finishedItem: UnifiedMediaItem
+    ): Boolean {
+        if (detailCandidate.id == finishedItem.id) return true
+        if (finishedItem.type != "Episode" || detailCandidate.type != "Series") return false
+        val jfSeriesId = finishedItem.jellyfinItem?.seriesId
+        if (jfSeriesId != null && (detailCandidate.id == "jf:$jfSeriesId" || detailCandidate.jellyfinItem?.id == jfSeriesId)) {
+            return true
+        }
+        if (finishedItem.smbSeriesKey != null && detailCandidate.smbSeriesKey == finishedItem.smbSeriesKey) {
+            return true
+        }
+        if (detailCandidate.smbEpisodes.any { it.id == finishedItem.id }) return true
+        return !finishedItem.seriesName.isNullOrBlank() &&
+            detailCandidate.name.equals(finishedItem.seriesName, ignoreCase = true)
+    }
+
+    private fun applyOptimisticWatched(
+        detailItem: UnifiedMediaItem,
+        finishedItem: UnifiedMediaItem
+    ): UnifiedMediaItem {
+        return if (detailItem.type == "Series") {
+            if (detailItem.smbEpisodes.isNotEmpty()) {
+                val updatedEps = detailItem.smbEpisodes.map { ep ->
+                    if (ep.id == finishedItem.id) {
+                        ep.copy(
+                            isPlayed = true,
+                            playbackPositionSeconds = ep.runtimeSeconds,
+                            playedPercentage = 100.0
+                        )
+                    } else ep
+                }
+                val remainingUnplayed = updatedEps.count { !it.isPlayed }
+                detailItem.copy(
+                    smbEpisodes = updatedEps,
+                    unplayedItemCount = remainingUnplayed,
+                    isPlayed = remainingUnplayed == 0
+                )
+            } else {
+                detailItem
+            }
+        } else {
+            detailItem.copy(
+                isPlayed = true,
+                playbackPositionSeconds = detailItem.runtimeSeconds,
+                playedPercentage = 100.0
+            )
+        }
+    }
+
+    private suspend fun resolveDetailTargetAsync(finishedItem: UnifiedMediaItem): UnifiedMediaItem? {
+        val state = _uiState.value
+        val jfSeriesId = finishedItem.jellyfinItem?.seriesId
+        val sess = state.session
+        if (sess != null && !jfSeriesId.isNullOrBlank()) {
+            val fetched = runCatching {
+                val service = JellyfinClient.createService(sess.serverUrl)
+                val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
+                val full = service.getItemDetail(auth, sess.userId, jfSeriesId)
+                UnifiedMediaMapper.fromJellyfin(sess, full)
+            }.getOrNull()
+            if (fetched != null) return fetched
+        }
+
+        if (finishedItem.smbSeriesKey != null || finishedItem.origin == MediaOrigin.SMB) {
+            val shares = state.smbShares
+            val found = withContext(Dispatchers.IO) {
+                val records = smbDb.getAllMediaItems()
+                val proj = UnifiedMediaMapper.buildSmbLibrary(records, shares.associateBy { it.id })
+                proj.libraryItems.firstOrNull { candidate ->
+                    itemMatchesDetailTarget(candidate, finishedItem)
+                }
+            }
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private suspend fun fetchFreshDetailItem(detailItem: UnifiedMediaItem): UnifiedMediaItem? {
+        val state = _uiState.value
+        if (detailItem.origin == MediaOrigin.SMB) {
+            val shares = state.smbShares
+            return withContext(Dispatchers.IO) {
+                val records = smbDb.getAllMediaItems()
+                val proj = UnifiedMediaMapper.buildSmbLibrary(records, shares.associateBy { it.id })
+                proj.libraryItems.firstOrNull {
+                    it.id == detailItem.id ||
+                        (detailItem.smbSeriesKey != null && it.matchesSmbSeriesOrPath(detailItem))
+                }
+            }
+        }
+        val sess = state.session
+        val jfId = detailItem.jellyfinItem?.id
+        if (sess != null && !jfId.isNullOrBlank()) {
+            return runCatching {
+                val service = JellyfinClient.createService(sess.serverUrl)
+                val auth = JellyfinClient.authHeader(sess.deviceId, sess.accessToken)
+                val full = service.getItemDetail(auth, sess.userId, jfId)
+                UnifiedMediaMapper.fromJellyfin(sess, full)
+            }.getOrNull()
+        }
+        return null
     }
 
     fun onSmbMetadataUpdated(currentDetailItem: UnifiedMediaItem) {

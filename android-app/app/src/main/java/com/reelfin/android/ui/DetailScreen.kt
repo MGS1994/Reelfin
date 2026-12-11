@@ -114,7 +114,30 @@ internal fun DetailScreen(
     }
     var episodesError by remember(initialItem.id) { mutableStateOf<String?>(null) }
     var episodesReloadTick by remember(initialItem.id) { mutableIntStateOf(0) }
+    var lastSyncedInitialItem by remember(initialItem.id) { mutableStateOf(initialItem) }
     var showFixMatch by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialItem) {
+        if (initialItem != lastSyncedInitialItem) {
+            lastSyncedInitialItem = initialItem
+            item = initialItem
+            isFavorite = initialItem.isFavorite
+            isPlayed = initialItem.isPlayed
+            if (isSmb && initialItem.type == "Series") {
+                val seasonNums = initialItem.smbEpisodes.map { it.seasonNumber ?: 1 }.distinct().sorted()
+                seasons = seasonNums.map { num ->
+                    num.toString() to if (num == 0) "Specials" else "Season $num"
+                }
+                val activeSeason = selectedSeasonKey?.takeIf { key ->
+                    seasonNums.any { it.toString() == key }
+                } ?: (seasonNums.firstOrNull { it > 0 } ?: seasonNums.firstOrNull())?.toString()
+                selectedSeasonKey = activeSeason
+                episodes = initialItem.smbEpisodes.filter { (it.seasonNumber ?: 1).toString() == activeSeason }
+            } else if (!isSmb && initialItem.type == "Series") {
+                episodesReloadTick++
+            }
+        }
+    }
 
     fun inheritTechSpecsFrom(eps: List<UnifiedMediaItem>) {
         val epSpec = eps.firstOrNull {

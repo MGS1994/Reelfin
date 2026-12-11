@@ -10,6 +10,9 @@ import com.reelfin.android.tv.TvWatchNextManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -23,6 +26,8 @@ import kotlinx.coroutines.launch
 object PlaybackPersistenceCoordinator {
 
     private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _persistedItemIds = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val persistedItemIds: SharedFlow<String> = _persistedItemIds.asSharedFlow()
 
     fun persistExit(
         context: Context,
@@ -43,40 +48,44 @@ object PlaybackPersistenceCoordinator {
         val safeDur = durationMs.coerceAtLeast(0L)
 
         persistenceScope.launch {
-            if (isTv && safeDur > 0L && safePos.toDouble() / safeDur.toDouble() >= 0.92) {
-                runCatching { TvWatchNextManager.removeFromWatchNext(appContext, itemId) }
-            }
-
-            when {
-                isOffline -> {
-                    if (safePos > 2000L) {
-                        OfflineDownloadManager.updateOfflinePosition(appContext, itemId, safePos, safeDur)
-                    }
+            try {
+                if (isTv && safeDur > 0L && safePos.toDouble() / safeDur.toDouble() >= 0.92) {
+                    runCatching { TvWatchNextManager.removeFromWatchNext(appContext, itemId) }
                 }
-                isSmb -> {
-                    if (safePos > 2000L) {
+
+                when {
+                    isOffline -> {
+                        if (safePos > 2000L) {
+                            OfflineDownloadManager.updateOfflinePosition(appContext, itemId, safePos, safeDur)
+                        }
+                    }
+                    isSmb -> {
+                        if (safePos > 2000L) {
+                            runCatching {
+                                SmbCatalogDatabase.getInstance(appContext)
+                                    .updatePlaybackProgress(itemId, safePos, safeDur)
+                            }
+                        }
+                    }
+                    jellyfinSession != null && !jellyfinItemId.isNullOrBlank() -> {
                         runCatching {
-                            SmbCatalogDatabase.getInstance(appContext)
-                                .updatePlaybackProgress(itemId, safePos, safeDur)
+                            val service = JellyfinClient.createService(jellyfinSession.serverUrl)
+                            service.reportPlaybackStopped(
+                                JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
+                                PlaybackProgressPayload(
+                                    itemId = jellyfinItemId,
+                                    mediaSourceId = mediaSourceId ?: jellyfinItemId,
+                                    positionTicks = safePos * 10_000L,
+                                    isPaused = true,
+                                    playMethod = if (wasTranscoding) "Transcode" else "DirectStream",
+                                    playSessionId = playSessionId
+                                )
+                            )
                         }
                     }
                 }
-                jellyfinSession != null && !jellyfinItemId.isNullOrBlank() -> {
-                    runCatching {
-                        val service = JellyfinClient.createService(jellyfinSession.serverUrl)
-                        service.reportPlaybackStopped(
-                            JellyfinClient.authHeader(jellyfinSession.deviceId, jellyfinSession.accessToken),
-                            PlaybackProgressPayload(
-                                itemId = jellyfinItemId,
-                                mediaSourceId = mediaSourceId ?: jellyfinItemId,
-                                positionTicks = safePos * 10_000L,
-                                isPaused = true,
-                                playMethod = if (wasTranscoding) "Transcode" else "DirectStream",
-                                playSessionId = playSessionId
-                            )
-                        )
-                    }
-                }
+            } finally {
+                _persistedItemIds.tryEmit(itemId)
             }
         }
     }

@@ -117,6 +117,13 @@ fun ReelFinApp(
 
     AnimatedContent(
         targetState = currentRoute,
+        contentKey = { route ->
+            when (route) {
+                is AppRoute.Player -> "player"
+                is AppRoute.Detail -> "detail:${route.item.id}"
+                else -> route
+            }
+        },
         transitionSpec = {
             when {
                 targetState is AppRoute.Player || initialState is AppRoute.Player ->
@@ -174,6 +181,7 @@ fun ReelFinApp(
                 playbackPreferences = state.playbackPreferences,
                 onUpdatePreferences = vm::updatePlaybackPreferences,
                 onPlayNext = vm::playNextEpisode,
+                onPlaybackCompleted = vm::completePlayback,
                 onBack = vm::exitPlayback
             )
 
