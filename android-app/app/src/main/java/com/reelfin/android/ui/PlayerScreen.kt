@@ -87,6 +87,8 @@ import com.reelfin.android.player.AudioBoostController
 import com.reelfin.android.player.LanguageCatalog
 import com.reelfin.android.player.OffsetTextRenderer
 import com.reelfin.android.player.PlaybackPersistenceCoordinator
+import com.reelfin.android.player.ScrubPreviewFrame
+import com.reelfin.android.player.ScrubPreviewProvider
 import com.reelfin.android.player.SegmentResolver
 import com.reelfin.android.player.SkipSegmentType
 import com.reelfin.android.player.SubtitleStyleHelper
@@ -1268,6 +1270,47 @@ fun PlayerScreen(
     val displayedPos = if (isScrubbing) scrubPositionMs else positionMs
     val remainingMs = (durationMs - displayedPos).coerceAtLeast(0L)
     val chapters = jfItem?.chapters.orEmpty()
+    val activeScrubChapter = remember(chapters, displayedPos) {
+        chapters.lastOrNull { displayedPos >= it.startSeconds * 1000L }?.name?.takeIf { it.isNotBlank() }
+    }
+    val previewJfItem = jfItem ?: initialItem.jellyfinItem
+    val scrubPreviewProvider = remember(
+        initialItem.id,
+        jellyfinSession?.serverUrl,
+        previewJfItem?.id,
+        previewJfItem?.trickplay,
+        activeMediaSourceId,
+        initialItem.localFilePath
+    ) {
+        ScrubPreviewProvider(
+            jellyfinSession = if (!isOffline && !isSmb) jellyfinSession else null,
+            jellyfinItem = if (!isOffline && !isSmb) previewJfItem else null,
+            mediaSourceId = activeMediaSourceId,
+            localFilePath = if (isOffline) initialItem.localFilePath else null
+        )
+    }
+    var scrubPreviewFrame by remember(initialItem.id) { mutableStateOf<ScrubPreviewFrame?>(null) }
+
+    DisposableEffect(scrubPreviewProvider) {
+        onDispose { scrubPreviewProvider.release() }
+    }
+
+    LaunchedEffect(scrubPreviewProvider, isScrubbing, scrubPositionMs) {
+        if (!isScrubbing || !scrubPreviewProvider.hasVisualPreview) return@LaunchedEffect
+        val cached = scrubPreviewProvider.getCachedFrame(scrubPositionMs)
+        if (cached != null) {
+            scrubPreviewFrame = cached
+            return@LaunchedEffect
+        }
+        if (scrubPreviewProvider.isOfflineSource) {
+            delay(70L)
+        }
+        val loaded = scrubPreviewProvider.loadFrame(scrubPositionMs)
+        if (loaded != null) {
+            scrubPreviewFrame = loaded
+        }
+    }
+
     val skipSegments = remember(serverSegments, chapters, durationMs) {
         SegmentResolver.resolve(serverSegments, chapters, durationMs)
     }
@@ -1713,6 +1756,9 @@ fun PlayerScreen(
             isScrubbing = isScrubbing,
             scrubDeltaMs = if (isScrubbing) scrubPositionMs - scrubOriginMs else 0L,
             scrubStepLabel = scrubStepLabel,
+            scrubPreviewFrame = scrubPreviewFrame,
+            hasVisualScrubPreview = scrubPreviewProvider.hasVisualPreview,
+            scrubChapterTitle = activeScrubChapter,
             streamProfile = streamProfile,
             playbackSpeed = playbackSpeed,
             sleepOption = sleepOption,
@@ -1757,6 +1803,9 @@ fun PlayerScreen(
                 hudInteractionTick++
             },
             onScrub = { nextMs ->
+                if (!isScrubbing) {
+                    scrubOriginMs = positionMs
+                }
                 isScrubbing = true
                 scrubPositionMs = nextMs
                 hudInteractionTick++

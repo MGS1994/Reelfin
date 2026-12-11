@@ -99,6 +99,19 @@ data class ChapterInfo(
     val startSeconds: Long get() = startPositionTicks / 10_000_000L
 }
 
+data class TrickplayInfo(
+    @SerializedName("Width") val width: Int = 0,
+    @SerializedName("Height") val height: Int = 0,
+    @SerializedName("TileWidth") val tileWidth: Int = 0,
+    @SerializedName("TileHeight") val tileHeight: Int = 0,
+    @SerializedName("ThumbnailCount") val thumbnailCount: Int = 0,
+    @SerializedName("Interval") val interval: Int = 0,
+    @SerializedName("Bandwidth") val bandwidth: Int? = null
+) {
+    val isValid: Boolean
+        get() = width > 0 && height > 0 && tileWidth > 0 && tileHeight > 0 && thumbnailCount > 0 && interval > 0
+}
+
 data class PersonInfo(
     @SerializedName("Id") val id: String? = null,
     @SerializedName("Name") val name: String = "",
@@ -130,6 +143,7 @@ data class JellyfinItem(
     @SerializedName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
     @SerializedName("MediaSources") val mediaSources: List<MediaSourceInfo>? = null,
     @SerializedName("Chapters") val chapters: List<ChapterInfo>? = null,
+    @SerializedName("Trickplay") val trickplay: Map<String, Map<String, TrickplayInfo>>? = null,
     @SerializedName("People") val people: List<PersonInfo>? = null,
     @SerializedName("UserData") val userData: UserItemData? = null,
     @SerializedName("DateCreated") val dateCreated: String? = null,

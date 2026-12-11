@@ -111,7 +111,7 @@ interface JellyfinService {
         @Header("Authorization") authHeader: String,
         @Path("userId") userId: String,
         @Path("itemId") itemId: String,
-        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines"
+        @Query("Fields") fields: String = "Overview,Genres,MediaSources,Chapters,People,Taglines,Trickplay"
     ): JellyfinItem
 
     @GET("Shows/{seriesId}/Seasons")
@@ -468,5 +468,21 @@ object JellyfinClient {
         val sourceId = encodeQueryParam(item.primaryMediaSource?.id?.takeIf { it.isNotBlank() } ?: item.id)
         val encodedToken = encodeQueryParam(session.accessToken)
         return "${session.serverUrl}/Videos/${item.id}/$sourceId/Subtitles/$subtitleIndex/Stream.vtt?api_key=$encodedToken"
+    }
+
+    fun trickplayTileUrl(
+        session: ServerSession,
+        itemId: String,
+        mediaSourceId: String?,
+        width: Int,
+        tileIndex: Int
+    ): String {
+        val encodedToken = encodeQueryParam(session.accessToken)
+        val sourceParam = if (!mediaSourceId.isNullOrBlank()) {
+            "mediaSourceId=${encodeQueryParam(mediaSourceId)}&"
+        } else {
+            ""
+        }
+        return "${session.serverUrl}/Videos/$itemId/Trickplay/$width/$tileIndex.jpg?${sourceParam}api_key=$encodedToken"
     }
 }

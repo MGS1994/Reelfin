@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,11 +28,13 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +65,7 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
@@ -85,6 +89,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -94,17 +99,23 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.reelfin.android.data.UnifiedMediaItem
+import com.reelfin.android.player.ScrubPreviewFrame
 import com.reelfin.android.player.SkipSegment
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
@@ -118,6 +129,8 @@ import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 internal fun BoxScope.PlayerFloatingFeedback(
@@ -493,6 +506,9 @@ internal fun PlayerCinemaHud(
     isScrubbing: Boolean,
     scrubDeltaMs: Long,
     scrubStepLabel: String,
+    scrubPreviewFrame: ScrubPreviewFrame? = null,
+    hasVisualScrubPreview: Boolean = false,
+    scrubChapterTitle: String? = null,
     streamProfile: StreamProfile,
     playbackSpeed: Float,
     sleepOption: SleepTimerOption,
@@ -796,6 +812,17 @@ internal fun PlayerCinemaHud(
                 }
 
                 // ROW 3 & ROW 4 — BOTTOM TIMELINE SCRUBBER & ACTION BAR
+                val density = LocalDensity.current
+                var previewContainerWidthPx by remember { mutableFloatStateOf(1f) }
+                var seekBarLeftPx by remember { mutableFloatStateOf(0f) }
+                var seekBarWidthPx by remember { mutableFloatStateOf(1f) }
+                var previewCardWidthPx by remember { mutableFloatStateOf(0f) }
+                val safeHudDuration = durationMs.coerceAtLeast(1L)
+                val hudProgressFrac = (displayedPos.toFloat() / safeHudDuration.toFloat()).coerceIn(0f, 1f)
+                val fallbackCardWidthPx = with(density) {
+                    (if (hasVisualScrubPreview) (if (isTv) 224.dp else 168.dp) else 130.dp).toPx()
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -812,8 +839,40 @@ internal fun PlayerCinemaHud(
                             bottom = if (isTv) 22.dp else 14.dp
                         )
                 ) {
+                    // Unclipped floating scrub preview card tracking directly above the moving thumb
+                    AnimatedVisibility(
+                        visible = isScrubbing,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                    ) {
+                        val effectiveCardW = if (previewCardWidthPx > 0f) previewCardWidthPx else fallbackCardWidthPx
+                        val thumbCenterX = seekBarLeftPx + hudProgressFrac * seekBarWidthPx
+                        val clampedOffsetX = (thumbCenterX - effectiveCardW / 2f)
+                            .coerceIn(0f, (previewContainerWidthPx - effectiveCardW).coerceAtLeast(0f))
+                            .roundToInt()
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            ScrubPreviewCard(
+                                positionMs = displayedPos,
+                                scrubDeltaMs = scrubDeltaMs,
+                                scrubStepLabel = scrubStepLabel,
+                                chapterTitle = scrubChapterTitle,
+                                previewFrame = scrubPreviewFrame,
+                                hasVisualPreview = hasVisualScrubPreview,
+                                isTv = isTv,
+                                modifier = Modifier
+                                    .offset { IntOffset(clampedOffsetX, 0) }
+                                    .onSizeChanged { previewCardWidthPx = it.width.toFloat() }
+                            )
+                        }
+                    }
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { previewContainerWidthPx = it.width.toFloat().coerceAtLeast(1f) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isTv) {
@@ -831,8 +890,6 @@ internal fun PlayerCinemaHud(
                             durationMs = durationMs,
                             isTv = isTv,
                             isScrubbing = isScrubbing,
-                            scrubDeltaMs = scrubDeltaMs,
-                            scrubStepLabel = scrubStepLabel,
                             onScrub = onScrub,
                             onScrubEnd = onScrubEnd,
                             onTvScrubStep = onTvScrubStep,
@@ -841,6 +898,10 @@ internal fun PlayerCinemaHud(
                             onFocused = onHudFocusActivity,
                             modifier = Modifier
                                 .weight(1f)
+                                .onGloballyPositioned { coords ->
+                                    seekBarLeftPx = coords.positionInParent().x
+                                    seekBarWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
+                                }
                                 .then(
                                     if (isTv) {
                                         Modifier
@@ -1527,6 +1588,179 @@ internal fun TvPlayerTransportButton(
 }
 
 @Composable
+internal fun ScrubPreviewCard(
+    positionMs: Long,
+    scrubDeltaMs: Long,
+    scrubStepLabel: String,
+    chapterTitle: String?,
+    previewFrame: ScrubPreviewFrame?,
+    hasVisualPreview: Boolean,
+    isTv: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val deltaPart = if (scrubDeltaMs != 0L) {
+        val sign = if (scrubDeltaMs > 0L) "+" else "-"
+        val absSec = abs(scrubDeltaMs) / 1000L
+        if (absSec >= 60L) {
+            val m = absSec / 60L
+            val s = absSec % 60L
+            if (s == 0L) "${sign}${m}m" else "${sign}${m}m ${s}s"
+        } else {
+            "${sign}${absSec}s"
+        }
+    } else null
+
+    val stepSuffix = if (isTv && scrubStepLabel.isNotBlank()) " · $scrubStepLabel" else ""
+    val timeText = formatDurationMs(positionMs)
+
+    if (hasVisualPreview) {
+        val cardWidth = if (isTv) 224.dp else 168.dp
+        Surface(
+            color = ObsidianBg,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                width = if (isTv) 2.dp else 1.5.dp,
+                color = if (isTv) FocusHaloWhite else CinemaAmber.copy(alpha = 0.85f)
+            ),
+            shadowElevation = 12.dp,
+            modifier = modifier.width(cardWidth)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(CarbonSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (previewFrame != null) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawImage(
+                                image = previewFrame.bitmap,
+                                srcOffset = previewFrame.srcOffset,
+                                srcSize = previewFrame.srcSize,
+                                dstOffset = IntOffset.Zero,
+                                dstSize = IntSize(
+                                    size.width.roundToInt().coerceAtLeast(1),
+                                    size.height.roundToInt().coerceAtLeast(1)
+                                ),
+                                filterQuality = FilterQuality.Medium
+                            )
+                        }
+                    } else {
+                        CircularProgressIndicator(
+                            color = CinemaAmber,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Bottom gradient + crisp timestamp / delta badge overlaid on thumbnail
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
+                                )
+                            )
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = timeText,
+                                color = Color.White,
+                                fontSize = if (isTv) 13.sp else 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (deltaPart != null || stepSuffix.isNotBlank()) {
+                                Text(
+                                    text = "${deltaPart.orEmpty()}$stepSuffix",
+                                    color = CinemaAmber,
+                                    fontSize = if (isTv) 11.sp else 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!chapterTitle.isNullOrBlank()) {
+                    Text(
+                        text = chapterTitle,
+                        color = TextPrimary,
+                        fontSize = if (isTv) 11.sp else 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CarbonElevated)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    } else {
+        // Compact fallback bubble (SMB shares or Jellyfin items without Trickplay enabled)
+        Surface(
+            color = if (isTv) FocusHaloWhite else GlassSurface,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                width = if (isTv) 1.5.dp else 1.2.dp,
+                color = CinemaAmber
+            ),
+            shadowElevation = 10.dp,
+            modifier = modifier.widthIn(max = if (isTv) 280.dp else 220.dp)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = timeText,
+                        color = if (isTv) ObsidianBg else Color.White,
+                        fontSize = if (isTv) 13.sp else 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (deltaPart != null || stepSuffix.isNotBlank()) {
+                        Text(
+                            text = "(${deltaPart.orEmpty()}$stepSuffix)",
+                            color = if (isTv) ObsidianBg.copy(alpha = 0.78f) else CinemaAmber,
+                            fontSize = if (isTv) 11.sp else 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (!chapterTitle.isNullOrBlank()) {
+                    Text(
+                        text = chapterTitle,
+                        color = if (isTv) ObsidianBg.copy(alpha = 0.85f) else TextSecondary,
+                        fontSize = if (isTv) 11.sp else 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CinemaSeekBar(
     positionMs: Long,
     bufferedMs: Long,
@@ -1536,8 +1770,6 @@ internal fun CinemaSeekBar(
     modifier: Modifier = Modifier,
     isTv: Boolean = false,
     isScrubbing: Boolean = false,
-    scrubDeltaMs: Long = 0L,
-    scrubStepLabel: String = "",
     onTvScrubStep: ((Int) -> Unit)? = null,
     onTvScrubCommit: (() -> Unit)? = null,
     onTogglePlayPause: (() -> Unit)? = null,
@@ -1592,24 +1824,8 @@ internal fun CinemaSeekBar(
                 } else Modifier
             )
     ) {
-        if (isTvActive) {
-            val deltaText = when {
-                !isScrubbing -> "◄  Scrub Timeline  ►"
-                scrubDeltaMs == 0L -> formatDurationMs(positionMs)
-                else -> {
-                    val sign = if (scrubDeltaMs > 0L) "+" else "-"
-                    val absSec = kotlin.math.abs(scrubDeltaMs) / 1000L
-                    val deltaFmt = if (absSec >= 60L) {
-                        val m = absSec / 60L
-                        val s = absSec % 60L
-                        if (s == 0L) "${sign}${m}m" else "${sign}${m}m ${s}s"
-                    } else {
-                        "${sign}${absSec}s"
-                    }
-                    val stepHint = if (scrubStepLabel.isNotBlank()) " · $scrubStepLabel step" else ""
-                    "${formatDurationMs(positionMs)}  ($deltaFmt$stepHint)"
-                }
-            }
+        // Idle TV timeline focus prompt (hidden while active ScrubPreviewCard is shown above)
+        if (isTv && focused && !isScrubbing) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1622,7 +1838,7 @@ internal fun CinemaSeekBar(
                     border = BorderStroke(1.5.dp, CinemaAmber)
                 ) {
                     Text(
-                        text = deltaText,
+                        text = "◄  Scrub Timeline  ►",
                         color = ObsidianBg,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
