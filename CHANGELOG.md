@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.20.0 (2026-12-11)
+
+- feat(ui): enhance player controls and focus management (`f43ce19`)
+
 ## v0.19.0 (2026-12-11)
 
 - fix(player): refine overlay visibility conditions and enable legacy text decoding (`8b1bda2`)
