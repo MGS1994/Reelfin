@@ -2,6 +2,10 @@
 
 All notable updates to **ReelFin** are documented automatically on every GitHub release.
 
+## v0.22.0 (2026-12-11)
+
+- feat(player): add video scrub preview with Jellyfin trickplay support (`7a285e6`)
+
 ## v0.21.0 (2026-12-11)
 
 - fix(ui): improve player skip focus and detail item syncing (`9d306a9`)
