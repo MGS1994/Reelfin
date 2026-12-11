@@ -58,8 +58,8 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -67,10 +67,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -460,6 +459,7 @@ fun PlayerScreen(
                 val startIdx = out.size
                 super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
                 for (i in startIdx until out.size) {
+                    (out[i] as? TextRenderer)?.experimentalSetLegacyDecodingEnabled(true)
                     out[i] = OffsetTextRenderer(out[i]) { subtitleOffsetRef.get() }
                 }
             }
@@ -652,38 +652,34 @@ fun PlayerScreen(
             smbExternalSubs = cachedSubs
 
             val virtualUri = buildSmbVirtualUri(share.host, relPath)
-            val videoItem = MediaItem.Builder()
-                .setUri(virtualUri)
-                .build()
-
             val smbExtractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
-                .experimentalSetTextTrackTranscodingEnabled(false)
-
-            val videoSource: MediaSource = ProgressiveMediaSource.Factory(
-                SmbDataSourceFactory(share, relPath),
-                smbExtractorsFactory
-            ).createMediaSource(videoItem)
 
             val finalSource: MediaSource = if (cachedSubs.isNotEmpty()) {
-                val subFactory = SingleSampleMediaSource.Factory(FileDataSource.Factory())
-                val subSources = cachedSubs.mapIndexed { idx, sub ->
-                    val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub.localFile))
+                val subConfigs = cachedSubs.mapIndexed { idx, sub ->
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub.localFile))
                         .setMimeType(sub.mimeType)
                         .setLanguage(sub.language)
                         .setLabel(sub.label)
                         .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
                         .build()
-                    subFactory.createMediaSource(subConfig, C.TIME_UNSET)
                 }
-                MergingMediaSource(
-                    *buildList {
-                        add(videoSource)
-                        addAll(subSources)
-                    }.toTypedArray()
-                )
+                val mediaItemWithSubs = MediaItem.Builder()
+                    .setUri(virtualUri)
+                    .setSubtitleConfigurations(subConfigs)
+                    .build()
+                DefaultMediaSourceFactory(
+                    DataSource.Factory { SmbAndLocalFileDataSource(share, relPath) },
+                    smbExtractorsFactory
+                ).createMediaSource(mediaItemWithSubs)
             } else {
-                videoSource
+                val videoItem = MediaItem.Builder()
+                    .setUri(virtualUri)
+                    .build()
+                ProgressiveMediaSource.Factory(
+                    SmbDataSourceFactory(share, relPath),
+                    smbExtractorsFactory
+                ).createMediaSource(videoItem)
             }
 
             exoPlayer.setMediaSource(finalSource)
@@ -1444,7 +1440,6 @@ fun PlayerScreen(
             isTv = isTv,
             isInPipMode = isInPipMode,
             isLocked = isLocked,
-            showHud = showHud,
             hasDrawerOpen = drawerTab != null,
             hasPlayerError = playerError != null,
             seekBadgeText = seekBadgeText,

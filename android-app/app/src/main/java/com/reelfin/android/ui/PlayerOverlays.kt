@@ -98,7 +98,6 @@ internal fun BoxScope.PlayerFloatingFeedback(
     isTv: Boolean,
     isInPipMode: Boolean,
     isLocked: Boolean,
-    showHud: Boolean,
     hasDrawerOpen: Boolean,
     hasPlayerError: Boolean,
     seekBadgeText: String?,
@@ -172,7 +171,7 @@ internal fun BoxScope.PlayerFloatingFeedback(
 
     // Left-Edge Vertical Brightness Pill (shown on mobile left swipe)
     AnimatedVisibility(
-        visible = !isTv && showBrightnessPill && !isInPipMode && !isLocked,
+        visible = !isTv && showBrightnessPill && !isInPipMode && !isLocked && !hasDrawerOpen && !hasPlayerError,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier
@@ -186,9 +185,9 @@ internal fun BoxScope.PlayerFloatingFeedback(
         )
     }
 
-    // Right-Edge Vertical Volume Pill (mobile touch devices only; TV uses physical TV remote volume)
+    // Right-Edge Vertical Volume Pill (shown on mobile right swipe; TV uses physical TV remote volume)
     AnimatedVisibility(
-        visible = !isTv && (showVolumePill || (showHud && !isLocked && !hasDrawerOpen)) && !isInPipMode && !hasPlayerError,
+        visible = !isTv && showVolumePill && !isInPipMode && !isLocked && !hasDrawerOpen && !hasPlayerError,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier
