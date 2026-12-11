@@ -1,15 +1,26 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.reelfin.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -25,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -56,19 +68,29 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,15 +105,18 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.reelfin.android.data.UnifiedMediaItem
 import com.reelfin.android.player.SkipSegment
+import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
+import com.reelfin.android.ui.theme.FocusHaloWhite
 import com.reelfin.android.ui.theme.GlassSurface
 import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun BoxScope.PlayerFloatingFeedback(
@@ -339,38 +364,54 @@ internal fun BoxScope.PlayerUpNextCard(
                     }
 
                     Spacer(Modifier.height(10.dp))
+                    val isTv = LocalIsTv.current
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = { onPlayNow(nextEpisode) },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Play Now", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                        Surface(
-                            color = CarbonElevated,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, HairlineBorder),
-                            modifier = Modifier.bouncyClickable(
-                                scaleDown = 0.94f,
-                                focusShape = RoundedCornerShape(10.dp),
-                                focusScale = 1.04f,
+                        if (isTv) {
+                            TvPlayerPillButton(
+                                icon = Icons.Default.PlayArrow,
+                                label = "Play Now",
+                                active = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPlayNow(nextEpisode) }
+                            )
+                            TvPlayerPillButton(
+                                icon = Icons.Default.Close,
+                                label = "Cancel",
                                 onClick = onCancel
                             )
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        } else {
+                            Button(
+                                onClick = { onPlayNow(nextEpisode) },
+                                colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "Cancel", tint = TextSecondary, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Cancel", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text("Play Now", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            Surface(
+                                color = CarbonElevated,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier.bouncyClickable(
+                                    scaleDown = 0.94f,
+                                    focusShape = RoundedCornerShape(10.dp),
+                                    focusScale = 1.04f,
+                                    onClick = onCancel
+                                )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Cancel", tint = TextSecondary, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cancel", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                     }
@@ -399,6 +440,9 @@ internal fun PlayerCinemaHud(
     durationMs: Long,
     remainingMs: Long,
     showElapsedTime: Boolean,
+    isScrubbing: Boolean,
+    scrubDeltaMs: Long,
+    scrubStepLabel: String,
     streamProfile: StreamProfile,
     playbackSpeed: Float,
     sleepOption: SleepTimerOption,
@@ -406,6 +450,16 @@ internal fun PlayerCinemaHud(
     qualityBadgeText: String,
     hasActiveSub: Boolean,
     playPauseFocusRequester: FocusRequester,
+    timelineFocusRequester: FocusRequester,
+    settingsFocusRequester: FocusRequester,
+    speedFocusRequester: FocusRequester,
+    sleepFocusRequester: FocusRequester,
+    streamFocusRequester: FocusRequester,
+    subtitlesFocusRequester: FocusRequester,
+    infoFocusRequester: FocusRequester,
+    onHudFocusActivity: () -> Unit,
+    onTvScrubStep: (Int) -> Unit,
+    onTvScrubCommit: () -> Unit,
     onBack: () -> Unit,
     onUnlock: () -> Unit,
     onLock: () -> Unit,
@@ -420,6 +474,11 @@ internal fun PlayerCinemaHud(
     onOpenDrawer: (PlayerDrawerTab) -> Unit
 ) {
     val context = LocalContext.current
+    val backFocusRequester = remember { FocusRequester() }
+    val aspectFocusRequester = remember { FocusRequester() }
+    val rewindFocusRequester = remember { FocusRequester() }
+    val forwardFocusRequester = remember { FocusRequester() }
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(),
@@ -449,17 +508,20 @@ internal fun PlayerCinemaHud(
             }
         } else {
             Box(modifier = Modifier.fillMaxSize()) {
-                // TOP BAR: Back Chevron + Transparent Title Logo + Minimal Utility Icons
+                // ROW 1 — TOP BAR: Back + Transparent Title Logo + Utility Actions
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                                colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Transparent)
                             )
                         )
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(
+                            horizontal = if (isTv) 32.dp else 20.dp,
+                            vertical = if (isTv) 20.dp else 14.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -467,13 +529,30 @@ internal fun PlayerCinemaHud(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        MinimalHudIconButton(
-                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "Back",
-                            iconSize = 30.dp,
-                            onClick = onBack
-                        )
-                        Spacer(Modifier.width(10.dp))
+                        if (isTv) {
+                            TvPlayerPillButton(
+                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                label = "Back",
+                                onFocused = onHudFocusActivity,
+                                modifier = Modifier
+                                    .focusRequester(backFocusRequester)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = aspectFocusRequester
+                                        down = playPauseFocusRequester
+                                    },
+                                onClick = onBack
+                            )
+                        } else {
+                            MinimalHudIconButton(
+                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Back",
+                                iconSize = 30.dp,
+                                onClick = onBack
+                            )
+                        }
+                        Spacer(Modifier.width(if (isTv) 16.dp else 10.dp))
 
                         if (resolvedLogoUrl.isNotBlank() && !logoLoadFailed) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -486,15 +565,15 @@ internal fun PlayerCinemaHud(
                                     contentScale = ContentScale.Fit,
                                     onError = { onLogoError() },
                                     modifier = Modifier
-                                        .heightIn(max = 48.dp)
-                                        .widthIn(max = 175.dp)
+                                        .heightIn(max = if (isTv) 52.dp else 48.dp)
+                                        .widthIn(max = if (isTv) 210.dp else 175.dp)
                                 )
                                 if (initialItem.seasonNumber != null && initialItem.episodeNumber != null) {
                                     Spacer(Modifier.width(10.dp))
                                     Text(
                                         text = "S${initialItem.seasonNumber} E${initialItem.episodeNumber}",
                                         color = TextSecondary,
-                                        fontSize = 12.sp,
+                                        fontSize = if (isTv) 13.sp else 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -508,7 +587,7 @@ internal fun PlayerCinemaHud(
                                         initialItem.name
                                     },
                                     color = Color.White,
-                                    fontSize = 16.sp,
+                                    fontSize = if (isTv) 18.sp else 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -524,7 +603,7 @@ internal fun PlayerCinemaHud(
                                         Text(
                                             text = subTitle,
                                             color = TextSecondary,
-                                            fontSize = 11.sp,
+                                            fontSize = if (isTv) 13.sp else 11.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -554,200 +633,418 @@ internal fun PlayerCinemaHud(
                                 contentDescription = "Picture-in-Picture",
                                 onClick = onEnterPip
                             )
+                            MinimalHudIconButton(
+                                icon = Icons.Default.Fullscreen,
+                                contentDescription = "Aspect ratio $currentResizeLabel",
+                                onClick = onCycleResize
+                            )
+                        } else {
+                            TvPlayerPillButton(
+                                icon = Icons.Default.Fullscreen,
+                                label = "Aspect · $currentResizeLabel",
+                                onFocused = onHudFocusActivity,
+                                modifier = Modifier
+                                    .focusRequester(aspectFocusRequester)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = backFocusRequester
+                                        right = FocusRequester.Cancel
+                                        down = playPauseFocusRequester
+                                    },
+                                onClick = onCycleResize
+                            )
                         }
+                    }
+                }
+
+                // ROW 2 — CENTER TRANSPORT CONTROLS: -10s  |  Pause/Play  |  +30s
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 28.dp else 42.dp)
+                ) {
+                    if (isTv) {
+                        TvPlayerTransportButton(
+                            icon = Icons.Default.Replay10,
+                            label = "-${skipBackSeconds}s",
+                            isPrimary = false,
+                            onFocused = onHudFocusActivity,
+                            modifier = Modifier
+                                .focusRequester(rewindFocusRequester)
+                                .focusProperties {
+                                    up = backFocusRequester
+                                    left = FocusRequester.Cancel
+                                    right = playPauseFocusRequester
+                                    down = timelineFocusRequester
+                                },
+                            onClick = { onSeekByDelta(-skipBackSeconds * 1000L) }
+                        )
+
+                        TvPlayerTransportButton(
+                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            label = if (isPlaying) "Pause" else "Play",
+                            isPrimary = true,
+                            onFocused = onHudFocusActivity,
+                            modifier = Modifier
+                                .focusRequester(playPauseFocusRequester)
+                                .focusProperties {
+                                    up = backFocusRequester
+                                    left = rewindFocusRequester
+                                    right = forwardFocusRequester
+                                    down = timelineFocusRequester
+                                },
+                            onClick = onTogglePlayPause
+                        )
+
+                        TvPlayerTransportButton(
+                            icon = Icons.Default.Forward30,
+                            label = "+${skipForwardSeconds}s",
+                            isPrimary = false,
+                            onFocused = onHudFocusActivity,
+                            modifier = Modifier
+                                .focusRequester(forwardFocusRequester)
+                                .focusProperties {
+                                    up = aspectFocusRequester
+                                    left = playPauseFocusRequester
+                                    right = FocusRequester.Cancel
+                                    down = timelineFocusRequester
+                                },
+                            onClick = { onSeekByDelta(skipForwardSeconds * 1000L) }
+                        )
+                    } else {
                         MinimalHudIconButton(
-                            icon = Icons.Default.Fullscreen,
-                            contentDescription = "Aspect ratio $currentResizeLabel",
-                            onClick = onCycleResize
+                            icon = Icons.Default.Replay10,
+                            contentDescription = "Rewind $skipBackSeconds seconds",
+                            iconSize = 36.dp,
+                            hitSize = 56.dp,
+                            onClick = { onSeekByDelta(-skipBackSeconds * 1000L) }
+                        )
+
+                        MinimalHudIconButton(
+                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            iconSize = 54.dp,
+                            hitSize = 72.dp,
+                            modifier = Modifier.focusRequester(playPauseFocusRequester),
+                            onClick = onTogglePlayPause
+                        )
+
+                        MinimalHudIconButton(
+                            icon = Icons.Default.Forward30,
+                            contentDescription = "Forward $skipForwardSeconds seconds",
+                            iconSize = 36.dp,
+                            hitSize = 56.dp,
+                            onClick = { onSeekByDelta(skipForwardSeconds * 1000L) }
                         )
                     }
                 }
 
-                // CENTER MINIMAL TRANSPORT CONTROLS: -10s  |  Pause/Play  |  +30s
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(42.dp)
-                ) {
-                    MinimalHudIconButton(
-                        icon = Icons.Default.Replay10,
-                        contentDescription = "Rewind $skipBackSeconds seconds",
-                        iconSize = 36.dp,
-                        hitSize = 56.dp,
-                        onClick = { onSeekByDelta(-skipBackSeconds * 1000L) }
-                    )
-
-                    MinimalHudIconButton(
-                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        iconSize = 54.dp,
-                        hitSize = 72.dp,
-                        modifier = Modifier.focusRequester(playPauseFocusRequester),
-                        onClick = onTogglePlayPause
-                    )
-
-                    MinimalHudIconButton(
-                        icon = Icons.Default.Forward30,
-                        contentDescription = "Forward $skipForwardSeconds seconds",
-                        iconSize = 36.dp,
-                        hitSize = 56.dp,
-                        onClick = { onSeekByDelta(skipForwardSeconds * 1000L) }
-                    )
-                }
-
-                // BOTTOM SCRUBBER & ACTION ICON BAR
+                // ROW 3 & ROW 4 — BOTTOM TIMELINE SCRUBBER & ACTION BAR
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))
                             )
                         )
-                        .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 14.dp)
+                        .padding(
+                            start = if (isTv) 32.dp else 24.dp,
+                            end = if (isTv) 32.dp else 24.dp,
+                            top = if (isTv) 20.dp else 16.dp,
+                            bottom = if (isTv) 22.dp else 14.dp
+                        )
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (isTv) {
+                            Text(
+                                text = formatDurationMs(displayedPos),
+                                color = if (isScrubbing) CinemaAmber else Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(end = 14.dp)
+                            )
+                        }
                         CinemaSeekBar(
                             positionMs = displayedPos,
                             bufferedMs = bufferedMs,
                             durationMs = durationMs,
+                            isTv = isTv,
+                            isScrubbing = isScrubbing,
+                            scrubDeltaMs = scrubDeltaMs,
+                            scrubStepLabel = scrubStepLabel,
                             onScrub = onScrub,
                             onScrubEnd = onScrubEnd,
-                            modifier = Modifier.weight(1f)
+                            onTvScrubStep = onTvScrubStep,
+                            onTvScrubCommit = onTvScrubCommit,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onFocused = onHudFocusActivity,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (isTv) {
+                                        Modifier
+                                            .focusRequester(timelineFocusRequester)
+                                            .focusProperties {
+                                                up = playPauseFocusRequester
+                                                down = settingsFocusRequester
+                                            }
+                                    } else Modifier
+                                )
                         )
                         Spacer(Modifier.width(14.dp))
                         Text(
-                            text = if (showElapsedTime) {
+                            text = if (isTv) {
+                                formatDurationMs(durationMs)
+                            } else if (showElapsedTime) {
                                 "${formatDurationMs(displayedPos)} / ${formatDurationMs(durationMs)}"
                             } else {
                                 formatDurationMs(remainingMs)
                             },
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = if (isTv) 13.sp else 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable(onClick = onToggleElapsedTime)
+                                .then(if (!isTv) Modifier.clickable(onClick = onToggleElapsedTime) else Modifier)
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(if (isTv) 14.dp else 10.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    if (isTv) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MinimalHudIconButton(
-                                icon = Icons.Default.Settings,
-                                contentDescription = "Playback settings and quality",
-                                tint = if (streamProfile != StreamProfile.DIRECT) CinemaAmber else Color.White,
-                                onClick = { onOpenDrawer(PlayerDrawerTab.SETTINGS) }
-                            )
-
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .bouncyClickable(scaleDown = 0.9f) {
-                                        onOpenDrawer(PlayerDrawerTab.SPEED)
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Speed,
-                                    contentDescription = "Playback speed",
-                                    tint = if (playbackSpeed != 1f) CinemaAmber else Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                TvPlayerPillButton(
+                                    icon = Icons.Default.Settings,
+                                    label = "Settings",
+                                    active = streamProfile != StreamProfile.DIRECT,
+                                    onFocused = onHudFocusActivity,
+                                    modifier = Modifier
+                                        .focusRequester(settingsFocusRequester)
+                                        .focusProperties {
+                                            up = timelineFocusRequester
+                                            down = FocusRequester.Cancel
+                                            left = FocusRequester.Cancel
+                                            right = speedFocusRequester
+                                        },
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.SETTINGS) }
                                 )
-                                if (playbackSpeed != 1f) {
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "${playbackSpeed}x",
-                                        color = CinemaAmber,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+
+                                TvPlayerPillButton(
+                                    icon = Icons.Default.Speed,
+                                    label = if (playbackSpeed != 1f) "${playbackSpeed}x" else "Speed",
+                                    active = playbackSpeed != 1f,
+                                    onFocused = onHudFocusActivity,
+                                    modifier = Modifier
+                                        .focusRequester(speedFocusRequester)
+                                        .focusProperties {
+                                            up = timelineFocusRequester
+                                            down = FocusRequester.Cancel
+                                            left = settingsFocusRequester
+                                            right = sleepFocusRequester
+                                        },
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.SPEED) }
+                                )
+
+                                TvPlayerPillButton(
+                                    icon = Icons.Default.Bedtime,
+                                    label = when {
+                                        sleepOption == SleepTimerOption.OFF -> "Sleep"
+                                        sleepOption.endOfVideo -> "End of Video"
+                                        else -> "${sleepRemainingMin}m"
+                                    },
+                                    active = sleepOption != SleepTimerOption.OFF,
+                                    onFocused = onHudFocusActivity,
+                                    modifier = Modifier
+                                        .focusRequester(sleepFocusRequester)
+                                        .focusProperties {
+                                            up = timelineFocusRequester
+                                            down = FocusRequester.Cancel
+                                            left = speedFocusRequester
+                                            right = streamFocusRequester
+                                        },
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.SLEEP) }
+                                )
                             }
 
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .bouncyClickable(scaleDown = 0.9f) {
-                                        onOpenDrawer(PlayerDrawerTab.SLEEP)
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bedtime,
-                                    contentDescription = "Sleep timer",
-                                    tint = if (sleepOption != SleepTimerOption.OFF) CinemaAmber else Color.White,
-                                    modifier = Modifier.size(21.dp)
+                                TvPlayerPillButton(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    label = qualityBadgeText,
+                                    active = false,
+                                    onFocused = onHudFocusActivity,
+                                    modifier = Modifier
+                                        .focusRequester(streamFocusRequester)
+                                        .focusProperties {
+                                            up = timelineFocusRequester
+                                            down = FocusRequester.Cancel
+                                            left = sleepFocusRequester
+                                            right = subtitlesFocusRequester
+                                        },
+                                    onClick = { onOpenDrawer(if (isSmb) PlayerDrawerTab.INFO else PlayerDrawerTab.SETTINGS) }
                                 )
-                                if (sleepOption != SleepTimerOption.OFF) {
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = if (sleepOption.endOfVideo) "EoV" else "${sleepRemainingMin}m",
-                                        color = CinemaAmber,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+
+                                TvPlayerPillButton(
+                                    icon = Icons.Default.Subtitles,
+                                    label = "Audio & Subs",
+                                    active = hasActiveSub,
+                                    onFocused = onHudFocusActivity,
+                                    modifier = Modifier
+                                        .focusRequester(subtitlesFocusRequester)
+                                        .focusProperties {
+                                            up = timelineFocusRequester
+                                            down = FocusRequester.Cancel
+                                            left = streamFocusRequester
+                                            right = infoFocusRequester
+                                        },
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.TRACKS) }
+                                )
+
+                                TvPlayerPillButton(
+                                    icon = Icons.Default.Info,
+                                    label = "Info",
+                                    active = false,
+                                    onFocused = onHudFocusActivity,
+                                    modifier = Modifier
+                                        .focusRequester(infoFocusRequester)
+                                        .focusProperties {
+                                            up = timelineFocusRequester
+                                            down = FocusRequester.Cancel
+                                            left = subtitlesFocusRequester
+                                            right = FocusRequester.Cancel
+                                        },
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.INFO) }
+                                )
                             }
                         }
-
+                    } else {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .bouncyClickable(scaleDown = 0.94f) {
-                                        onOpenDrawer(if (isSmb) PlayerDrawerTab.INFO else PlayerDrawerTab.SETTINGS)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = qualityBadgeText,
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.6.sp
+                                MinimalHudIconButton(
+                                    icon = Icons.Default.Settings,
+                                    contentDescription = "Playback settings and quality",
+                                    tint = if (streamProfile != StreamProfile.DIRECT) CinemaAmber else Color.White,
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.SETTINGS) }
                                 )
-                                Spacer(Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Stream info",
-                                    tint = CinemaAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .bouncyClickable(scaleDown = 0.9f) {
+                                            onOpenDrawer(PlayerDrawerTab.SPEED)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Speed,
+                                        contentDescription = "Playback speed",
+                                        tint = if (playbackSpeed != 1f) CinemaAmber else Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    if (playbackSpeed != 1f) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "${playbackSpeed}x",
+                                            color = CinemaAmber,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .bouncyClickable(scaleDown = 0.9f) {
+                                            onOpenDrawer(PlayerDrawerTab.SLEEP)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bedtime,
+                                        contentDescription = "Sleep timer",
+                                        tint = if (sleepOption != SleepTimerOption.OFF) CinemaAmber else Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    if (sleepOption != SleepTimerOption.OFF) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (sleepOption.endOfVideo) "EoV" else "${sleepRemainingMin}m",
+                                            color = CinemaAmber,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
 
-                            MinimalHudIconButton(
-                                icon = Icons.Default.Subtitles,
-                                contentDescription = "Audio and subtitles",
-                                tint = if (hasActiveSub) CinemaAmber else Color.White,
-                                onClick = { onOpenDrawer(PlayerDrawerTab.TRACKS) }
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .bouncyClickable(scaleDown = 0.94f) {
+                                            onOpenDrawer(if (isSmb) PlayerDrawerTab.INFO else PlayerDrawerTab.SETTINGS)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = qualityBadgeText,
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Stream info",
+                                        tint = CinemaAmber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
 
-                            MinimalHudIconButton(
-                                icon = Icons.Default.Info,
-                                contentDescription = "Media info",
-                                onClick = { onOpenDrawer(PlayerDrawerTab.INFO) }
-                            )
+                                MinimalHudIconButton(
+                                    icon = Icons.Default.Subtitles,
+                                    contentDescription = "Audio and subtitles",
+                                    tint = if (hasActiveSub) CinemaAmber else Color.White,
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.TRACKS) }
+                                )
+
+                                MinimalHudIconButton(
+                                    icon = Icons.Default.Info,
+                                    contentDescription = "Media info",
+                                    onClick = { onOpenDrawer(PlayerDrawerTab.INFO) }
+                                )
+                            }
                         }
                     }
                 }
@@ -773,6 +1070,17 @@ internal fun PlayerErrorOverlay(
     onOpenExternalPlayer: () -> Unit,
     onClose: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val retryFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            withFrameNanos { }
+            delay(40)
+            runCatching { retryFocusRequester.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -785,7 +1093,7 @@ internal fun PlayerErrorOverlay(
             border = BorderStroke(1.dp, HairlineBorder),
             modifier = Modifier
                 .padding(24.dp)
-                .widthIn(max = 520.dp)
+                .widthIn(max = 540.dp)
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -816,34 +1124,60 @@ internal fun PlayerErrorOverlay(
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onRetry,
-                        colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Retry", fontWeight = FontWeight.SemiBold)
-                    }
-                    if (!isOffline && !isSmb && isHls) {
-                        TextButton(onClick = onSwitchDirectPlay) {
-                            Text("Direct Play", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                    if (isTv) {
+                        TvPlayerPillButton(
+                            icon = null,
+                            label = "Retry",
+                            active = true,
+                            modifier = Modifier.focusRequester(retryFocusRequester),
+                            onClick = onRetry
+                        )
+                        if (!isOffline && !isSmb && isHls) {
+                            TvPlayerPillButton(icon = null, label = "Direct Play", onClick = onSwitchDirectPlay)
+                        } else if (!preferExtensionDecoders) {
+                            TvPlayerPillButton(icon = null, label = "FFmpeg Mode", onClick = onEnableFfmpegMode)
+                        } else if (!isOffline && !isSmb && !directPlayOnly) {
+                            TvPlayerPillButton(icon = null, label = "HLS 720p", onClick = onSwitchHls720)
                         }
-                    } else if (!preferExtensionDecoders) {
-                        TextButton(onClick = onEnableFfmpegMode) {
-                            Text("FFmpeg Mode", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                        TvPlayerPillButton(icon = null, label = "Close", onClick = onClose)
+                    } else {
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.SemiBold)
                         }
-                    } else if (!isOffline && !isSmb && !directPlayOnly) {
-                        TextButton(onClick = onSwitchHls720) {
-                            Text("HLS 720p", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                        if (!isOffline && !isSmb && isHls) {
+                            TextButton(onClick = onSwitchDirectPlay) {
+                                Text("Direct Play", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else if (!preferExtensionDecoders) {
+                            TextButton(onClick = onEnableFfmpegMode) {
+                                Text("FFmpeg Mode", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else if (!isOffline && !isSmb && !directPlayOnly) {
+                            TextButton(onClick = onSwitchHls720) {
+                                Text("HLS 720p", color = CinemaAmber, fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                    }
-                    TextButton(onClick = onClose) {
-                        Text("Close", color = TextPrimary)
+                        TextButton(onClick = onClose) {
+                            Text("Close", color = TextPrimary)
+                        }
                     }
                 }
                 if (canOpenExternalPlayer) {
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onOpenExternalPlayer) {
-                        Text("Open in External Player (VLC / MX / Nova)", color = TextSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    if (isTv) {
+                        TvPlayerPillButton(
+                            icon = null,
+                            label = "Open in External Player (VLC / MX / Nova)",
+                            onClick = onOpenExternalPlayer
+                        )
+                    } else {
+                        TextButton(onClick = onOpenExternalPlayer) {
+                            Text("Open in External Player (VLC / MX / Nova)", color = TextSecondary, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -958,89 +1292,379 @@ internal fun SideVerticalSliderPill(
 }
 
 @Composable
+internal fun TvPlayerPillButton(
+    icon: ImageVector?,
+    label: String,
+    active: Boolean = false,
+    onFocused: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    LaunchedEffect(focused) {
+        if (focused) onFocused?.invoke()
+    }
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.94f
+            focused -> 1.07f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "tvPillScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            focused -> FocusHaloWhite
+            active -> CinemaAmber.copy(alpha = 0.22f)
+            else -> Color(0xB80E1320)
+        },
+        label = "tvPillBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            focused -> ObsidianBg
+            active -> CinemaAmber
+            else -> Color.White
+        },
+        label = "tvPillContent"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> FocusHaloWhite
+            active -> CinemaAmber.copy(alpha = 0.65f)
+            else -> Color.White.copy(alpha = 0.18f)
+        },
+        label = "tvPillBorder"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(bgColor)
+            .border(if (focused) 2.dp else 1.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 15.dp, vertical = 10.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 13.sp,
+            fontWeight = if (focused || active) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+internal fun TvPlayerTransportButton(
+    icon: ImageVector,
+    label: String,
+    isPrimary: Boolean,
+    onFocused: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    LaunchedEffect(focused) {
+        if (focused) onFocused?.invoke()
+    }
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.93f
+            focused -> 1.10f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "tvTransportScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            focused -> FocusHaloWhite
+            isPrimary -> Color(0xCC111828)
+            else -> Color(0xA60E1320)
+        },
+        label = "tvTransportBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (focused) ObsidianBg else Color.White,
+        label = "tvTransportFg"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(22.dp))
+            .background(bgColor)
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) FocusHaloWhite else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(
+                horizontal = if (isPrimary) 24.dp else 18.dp,
+                vertical = if (isPrimary) 14.dp else 12.dp
+            )
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = fgColor,
+            modifier = Modifier.size(if (isPrimary) 40.dp else 30.dp)
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = if (isPrimary) 13.sp else 12.sp,
+            fontWeight = if (focused || isPrimary) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 internal fun CinemaSeekBar(
     positionMs: Long,
     bufferedMs: Long,
     durationMs: Long,
     onScrub: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isTv: Boolean = false,
+    isScrubbing: Boolean = false,
+    scrubDeltaMs: Long = 0L,
+    scrubStepLabel: String = "",
+    onTvScrubStep: ((Int) -> Unit)? = null,
+    onTvScrubCommit: (() -> Unit)? = null,
+    onTogglePlayPause: (() -> Unit)? = null,
+    onFocused: (() -> Unit)? = null
 ) {
     var barWidthPx by remember { mutableFloatStateOf(1f) }
     var lastDraggedMs by remember { mutableLongStateOf(positionMs) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+
+    LaunchedEffect(focused) {
+        if (focused && isTv) onFocused?.invoke()
+    }
 
     val safeDuration = durationMs.coerceAtLeast(1L)
     val progressFrac = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     val bufferFrac = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val isTvActive = isTv && (focused || isScrubbing)
+    val trackHeight by animateDpAsState(
+        targetValue = if (isTvActive) 10.dp else if (isTv) 6.dp else 4.dp,
+        label = "seekTrackHeight"
+    )
 
-    Box(
+    Column(
         modifier = modifier
-            .height(28.dp)
-            .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(safeDuration) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                    val target = (frac * safeDuration).toLong()
-                    onScrubEnd(target)
+            .then(
+                if (isTv) {
+                    Modifier
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (keyEvent.key) {
+                                Key.DirectionLeft -> {
+                                    onTvScrubStep?.invoke(-1)
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    onTvScrubStep?.invoke(1)
+                                    true
+                                }
+                                Key.DirectionCenter, Key.Enter -> {
+                                    if (isScrubbing) {
+                                        onTvScrubCommit?.invoke()
+                                    } else {
+                                        onTogglePlayPause?.invoke()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable(interactionSource = interactionSource)
+                } else Modifier
+            )
+    ) {
+        if (isTvActive) {
+            val deltaText = when {
+                !isScrubbing -> "◄  Scrub Timeline  ►"
+                scrubDeltaMs == 0L -> formatDurationMs(positionMs)
+                else -> {
+                    val sign = if (scrubDeltaMs > 0L) "+" else "-"
+                    val absSec = kotlin.math.abs(scrubDeltaMs) / 1000L
+                    val deltaFmt = if (absSec >= 60L) {
+                        val m = absSec / 60L
+                        val s = absSec % 60L
+                        if (s == 0L) "${sign}${m}m" else "${sign}${m}m ${s}s"
+                    } else {
+                        "${sign}${absSec}s"
+                    }
+                    val stepHint = if (scrubStepLabel.isNotBlank()) " · $scrubStepLabel step" else ""
+                    "${formatDurationMs(positionMs)}  ($deltaFmt$stepHint)"
                 }
             }
-            .pointerInput(safeDuration) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
-                        lastDraggedMs = (frac * safeDuration).toLong()
-                        onScrub(lastDraggedMs)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        val frac = (change.position.x / barWidthPx).coerceIn(0f, 1f)
-                        lastDraggedMs = (frac * safeDuration).toLong()
-                        onScrub(lastDraggedMs)
-                    },
-                    onDragEnd = { onScrubEnd(lastDraggedMs) },
-                    onDragCancel = { onScrubEnd(lastDraggedMs) }
-                )
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    color = FocusHaloWhite,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.5.dp, CinemaAmber)
+                ) {
+                    Text(
+                        text = deltaText,
+                        color = ObsidianBg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color.White.copy(alpha = 0.22f))
+                .height(if (isTv) 34.dp else 28.dp)
+                .then(
+                    if (isTvActive) {
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(2.dp, FocusHaloWhite, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp)
+                    } else Modifier
+                )
+                .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .then(
+                    if (!isTv) {
+                        Modifier
+                            .pointerInput(safeDuration) {
+                                detectTapGestures { offset ->
+                                    val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                    val target = (frac * safeDuration).toLong()
+                                    onScrubEnd(target)
+                                }
+                            }
+                            .pointerInput(safeDuration) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                                        lastDraggedMs = (frac * safeDuration).toLong()
+                                        onScrub(lastDraggedMs)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        val frac = (change.position.x / barWidthPx).coerceIn(0f, 1f)
+                                        lastDraggedMs = (frac * safeDuration).toLong()
+                                        onScrub(lastDraggedMs)
+                                    },
+                                    onDragEnd = { onScrubEnd(lastDraggedMs) },
+                                    onDragCancel = { onScrubEnd(lastDraggedMs) }
+                                )
+                            }
+                    } else Modifier
+                ),
+            contentAlignment = Alignment.CenterStart
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(bufferFrac)
-                    .fillMaxHeight()
-                    .background(Color.White.copy(alpha = 0.34f))
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progressFrac)
-                    .fillMaxHeight()
-                    .background(CinemaAmber)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (progressFrac > 0.002f) {
-                Spacer(Modifier.weight(progressFrac))
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = if (isTvActive) 0.30f else 0.22f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(bufferFrac)
+                        .fillMaxHeight()
+                        .background(Color.White.copy(alpha = 0.38f))
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progressFrac)
+                        .fillMaxHeight()
+                        .background(CinemaAmber)
+                )
             }
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White)
-            )
-            val rest = (1f - progressFrac).coerceAtLeast(0f)
-            if (rest > 0.002f) {
-                Spacer(Modifier.weight(rest))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (progressFrac > 0.002f) {
+                    Spacer(Modifier.weight(progressFrac))
+                }
+                if (isTvActive) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(FocusHaloWhite)
+                            .border(3.dp, CinemaAmber, CircleShape)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White)
+                    )
+                }
+                val rest = (1f - progressFrac).coerceAtLeast(0f)
+                if (rest > 0.002f) {
+                    Spacer(Modifier.weight(rest))
+                }
             }
         }
     }

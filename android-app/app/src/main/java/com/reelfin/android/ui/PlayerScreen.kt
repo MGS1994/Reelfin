@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -99,6 +100,7 @@ import com.reelfin.android.smb.SmbMediaRecord
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CinemaAmber
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +129,13 @@ fun PlayerScreen(
     val isInPipMode = !isTv && mainActivity?.isInPipMode == true
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val timelineFocusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
+    val speedFocusRequester = remember { FocusRequester() }
+    val sleepFocusRequester = remember { FocusRequester() }
+    val streamFocusRequester = remember { FocusRequester() }
+    val subtitlesFocusRequester = remember { FocusRequester() }
+    val infoFocusRequester = remember { FocusRequester() }
 
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -236,6 +245,14 @@ fun PlayerScreen(
     var durationMs by remember(initialItem.id) { mutableLongStateOf(initialItem.runtimeSeconds * 1000L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
+    var scrubOriginMs by remember(initialItem.id) { mutableLongStateOf(0L) }
+    var scrubStreakCount by remember { mutableIntStateOf(0) }
+    var scrubLastDir by remember { mutableIntStateOf(0) }
+    var scrubLastEventMs by remember { mutableLongStateOf(0L) }
+    var scrubStepLabel by remember { mutableStateOf("") }
+    var scrubCommitJob by remember { mutableStateOf<Job?>(null) }
+    var lastOpenedDrawerTab by remember { mutableStateOf<PlayerDrawerTab?>(null) }
+    var pendingFocusTimeline by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
 
     // Atomic live snapshots so FFmpeg toggle preserves position AND exit persistence always has exact latest values
@@ -292,9 +309,21 @@ fun PlayerScreen(
         hudInteractionTick++
     }
 
-    BackHandler {
+    fun cancelTvTimelineScrub() {
+        scrubCommitJob?.cancel()
+        scrubCommitJob = null
+        isScrubbing = false
+        scrubPositionMs = positionMs
+        scrubStreakCount = 0
+        scrubLastDir = 0
+        scrubStepLabel = ""
+        hudInteractionTick++
+    }
+
+    fun handlePlayerBack() {
         when {
             drawerTab != null -> drawerTab = null
+            isScrubbing -> cancelTvTimelineScrub()
             isLocked -> {
                 showHud = true
                 hudInteractionTick++
@@ -304,12 +333,44 @@ fun PlayerScreen(
         }
     }
 
-    // Keep TV remote focus anchored cleanly between root (HUD hidden) and Play/Pause (HUD shown)
+    BackHandler { handlePlayerBack() }
+
+    // Cancel any pending scrub debounce if item changes or player leaves composition
+    DisposableEffect(initialItem.id) {
+        onDispose {
+            scrubCommitJob?.cancel()
+            scrubCommitJob = null
+        }
+    }
+
+    // Keep TV remote focus anchored cleanly between root (HUD hidden), timeline, restored drawer button, and Play/Pause
     LaunchedEffect(isTv, showHud, drawerTab, playerError) {
         if (isTv && drawerTab == null && playerError == null) {
+            withFrameNanos { }
+            delay(45)
             if (showHud) {
-                runCatching { playPauseFocusRequester.requestFocus() }
+                val target = when {
+                    pendingFocusTimeline -> {
+                        pendingFocusTimeline = false
+                        timelineFocusRequester
+                    }
+                    lastOpenedDrawerTab != null -> {
+                        val restoreTab = lastOpenedDrawerTab
+                        lastOpenedDrawerTab = null
+                        when (restoreTab) {
+                            PlayerDrawerTab.SETTINGS -> settingsFocusRequester
+                            PlayerDrawerTab.SPEED -> speedFocusRequester
+                            PlayerDrawerTab.SLEEP -> sleepFocusRequester
+                            PlayerDrawerTab.TRACKS -> subtitlesFocusRequester
+                            PlayerDrawerTab.INFO -> infoFocusRequester
+                            null -> playPauseFocusRequester
+                        }
+                    }
+                    else -> playPauseFocusRequester
+                }
+                runCatching { target.requestFocus() }
             } else {
+                pendingFocusTimeline = false
                 runCatching { rootFocusRequester.requestFocus() }
             }
         }
@@ -771,7 +832,7 @@ fun PlayerScreen(
 
     LaunchedEffect(showHud, isPlaying, drawerTab, hudInteractionTick, isScrubbing) {
         if (showHud && isPlaying && drawerTab == null && !isScrubbing) {
-            delay(3800)
+            delay(if (isTv) 5500L else 3800L)
             showHud = false
         }
     }
@@ -1267,6 +1328,57 @@ fun PlayerScreen(
         hudInteractionTick++
     }
 
+    fun commitTvTimelineScrub() {
+        scrubCommitJob?.cancel()
+        scrubCommitJob = null
+        if (!isScrubbing) return
+        val target = scrubPositionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+        exoPlayer.seekTo(target)
+        positionMs = target
+        latestPositionRef.set(target)
+        isScrubbing = false
+        scrubStreakCount = 0
+        scrubLastDir = 0
+        scrubStepLabel = ""
+        hudInteractionTick++
+    }
+
+    fun stepTvTimelineScrub(direction: Int) {
+        val safeDur = durationMs.coerceAtLeast(1L)
+        val now = System.currentTimeMillis()
+        if (!isScrubbing) {
+            val base = exoPlayer.currentPosition.coerceAtLeast(0L)
+            scrubOriginMs = base
+            scrubPositionMs = base
+            isScrubbing = true
+            scrubStreakCount = 1
+            scrubLastDir = direction
+        } else if (direction == scrubLastDir && (now - scrubLastEventMs) <= 650L) {
+            scrubStreakCount++
+        } else {
+            scrubStreakCount = 1
+            scrubLastDir = direction
+        }
+        scrubLastEventMs = now
+
+        val (stepMs, stepLabel) = when {
+            scrubStreakCount <= 3 -> 10_000L to "10s"
+            scrubStreakCount <= 7 -> 30_000L to "30s"
+            scrubStreakCount <= 12 -> 60_000L to "1m"
+            scrubStreakCount <= 18 -> 120_000L to "2m"
+            else -> 300_000L to "5m"
+        }
+        scrubStepLabel = stepLabel
+        scrubPositionMs = (scrubPositionMs + direction * stepMs).coerceIn(0L, safeDur)
+        hudInteractionTick++
+
+        scrubCommitJob?.cancel()
+        scrubCommitJob = scope.launch {
+            delay(450L)
+            commitTvTimelineScrub()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1295,11 +1407,27 @@ fun PlayerScreen(
                         true
                     }
                     Key.MediaRewind -> {
-                        seekByDelta(-skipBackSeconds * 1000L)
+                        if (isTv && drawerTab == null && playerError == null) {
+                            if (!showHud) {
+                                pendingFocusTimeline = true
+                                showHud = true
+                            }
+                            stepTvTimelineScrub(-1)
+                        } else {
+                            seekByDelta(-skipBackSeconds * 1000L)
+                        }
                         true
                     }
                     Key.MediaFastForward -> {
-                        seekByDelta(skipForwardSeconds * 1000L)
+                        if (isTv && drawerTab == null && playerError == null) {
+                            if (!showHud) {
+                                pendingFocusTimeline = true
+                                showHud = true
+                            }
+                            stepTvTimelineScrub(1)
+                        } else {
+                            seekByDelta(skipForwardSeconds * 1000L)
+                        }
                         true
                     }
                     Key.MediaNext -> {
@@ -1317,7 +1445,10 @@ fun PlayerScreen(
                         } else false
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        if (!showHud && drawerTab == null && playerError == null) {
+                        if (isTv && isScrubbing && pendingFocusTimeline) {
+                            commitTvTimelineScrub()
+                            true
+                        } else if (!showHud && drawerTab == null && playerError == null) {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             showHud = true
                             hudInteractionTick++
@@ -1325,8 +1456,17 @@ fun PlayerScreen(
                         } else false
                     }
                     Key.DirectionLeft -> {
-                        if (!showHud && drawerTab == null && playerError == null) {
-                            seekByDelta(-skipBackSeconds * 1000L)
+                        if (isTv && isScrubbing && pendingFocusTimeline) {
+                            stepTvTimelineScrub(-1)
+                            true
+                        } else if (!showHud && drawerTab == null && playerError == null) {
+                            if (isTv) {
+                                pendingFocusTimeline = true
+                                showHud = true
+                                stepTvTimelineScrub(-1)
+                            } else {
+                                seekByDelta(-skipBackSeconds * 1000L)
+                            }
                             true
                         } else {
                             hudInteractionTick++
@@ -1334,8 +1474,17 @@ fun PlayerScreen(
                         }
                     }
                     Key.DirectionRight -> {
-                        if (!showHud && drawerTab == null && playerError == null) {
-                            seekByDelta(skipForwardSeconds * 1000L)
+                        if (isTv && isScrubbing && pendingFocusTimeline) {
+                            stepTvTimelineScrub(1)
+                            true
+                        } else if (!showHud && drawerTab == null && playerError == null) {
+                            if (isTv) {
+                                pendingFocusTimeline = true
+                                showHud = true
+                                stepTvTimelineScrub(1)
+                            } else {
+                                seekByDelta(skipForwardSeconds * 1000L)
+                            }
                             true
                         } else {
                             hudInteractionTick++
@@ -1353,11 +1502,7 @@ fun PlayerScreen(
                         }
                     }
                     Key.Escape -> {
-                        when {
-                            drawerTab != null -> drawerTab = null
-                            isTv && showHud -> showHud = false
-                            else -> onBack()
-                        }
+                        handlePlayerBack()
                         true
                     }
                     else -> false
@@ -1477,7 +1622,7 @@ fun PlayerScreen(
         )
 
         PlayerCinemaHud(
-            visible = showHud && playerError == null && !isInPipMode,
+            visible = showHud && playerError == null && !isInPipMode && !(isTv && drawerTab != null),
             isTv = isTv,
             isSmb = isSmb,
             isLocked = isLocked,
@@ -1494,6 +1639,9 @@ fun PlayerScreen(
             durationMs = durationMs,
             remainingMs = remainingMs,
             showElapsedTime = showElapsedTime,
+            isScrubbing = isScrubbing,
+            scrubDeltaMs = if (isScrubbing) scrubPositionMs - scrubOriginMs else 0L,
+            scrubStepLabel = scrubStepLabel,
             streamProfile = streamProfile,
             playbackSpeed = playbackSpeed,
             sleepOption = sleepOption,
@@ -1501,6 +1649,16 @@ fun PlayerScreen(
             qualityBadgeText = qualityBadgeText,
             hasActiveSub = hasActiveSub,
             playPauseFocusRequester = playPauseFocusRequester,
+            timelineFocusRequester = timelineFocusRequester,
+            settingsFocusRequester = settingsFocusRequester,
+            speedFocusRequester = speedFocusRequester,
+            sleepFocusRequester = sleepFocusRequester,
+            streamFocusRequester = streamFocusRequester,
+            subtitlesFocusRequester = subtitlesFocusRequester,
+            infoFocusRequester = infoFocusRequester,
+            onHudFocusActivity = { hudInteractionTick++ },
+            onTvScrubStep = ::stepTvTimelineScrub,
+            onTvScrubCommit = ::commitTvTimelineScrub,
             onBack = onBack,
             onUnlock = {
                 isLocked = false
@@ -1541,7 +1699,11 @@ fun PlayerScreen(
                 showElapsedTime = !showElapsedTime
                 hudInteractionTick++
             },
-            onOpenDrawer = { tab -> drawerTab = tab }
+            onOpenDrawer = { tab ->
+                if (isScrubbing) commitTvTimelineScrub()
+                lastOpenedDrawerTab = tab
+                drawerTab = tab
+            }
         )
 
         if (playerError != null && !isInPipMode) {

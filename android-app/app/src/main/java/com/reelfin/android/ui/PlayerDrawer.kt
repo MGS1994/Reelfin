@@ -1,6 +1,12 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.reelfin.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -9,6 +15,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,14 +37,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,15 +64,18 @@ import com.reelfin.android.data.ChapterInfo
 import com.reelfin.android.data.JellyfinItem
 import com.reelfin.android.data.PlaybackPreferences
 import com.reelfin.android.data.UnifiedMediaItem
+import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
 import com.reelfin.android.ui.theme.CarbonSurface
 import com.reelfin.android.ui.theme.CinemaAmber
+import com.reelfin.android.ui.theme.FocusHaloWhite
 import com.reelfin.android.ui.theme.GlassSurface
 import com.reelfin.android.ui.theme.HairlineBorder
 import com.reelfin.android.ui.theme.ObsidianBg
 import com.reelfin.android.ui.theme.TextMuted
 import com.reelfin.android.ui.theme.TextPrimary
 import com.reelfin.android.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun PlayerSettingsDrawer(
@@ -101,17 +126,36 @@ internal fun PlayerSettingsDrawer(
     onSelectSleepOption: (SleepTimerOption) -> Unit,
     onShowToast: (String) -> Unit
 ) {
+    val closeFocusRequester = remember { FocusRequester() }
+    val tabFocusRequesters = remember { List(3) { FocusRequester() } }
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn() + slideInHorizontally { it / 2 },
         exit = fadeOut() + slideOutHorizontally { it / 2 },
         modifier = Modifier.fillMaxSize()
     ) {
+        // Anchor TV focus onto an always-composed header control after AnimatedVisibility lays out
+        LaunchedEffect(visible, drawerTab) {
+            if (visible && isTv) {
+                withFrameNanos { }
+                delay(45)
+                val target = if (drawerTab == PlayerDrawerTab.TRACKS) {
+                    tabFocusRequesters[trackSubTab.coerceIn(0, 2)]
+                } else {
+                    closeFocusRequester
+                }
+                runCatching { target.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.48f))
-                .clickable(onClick = onDismiss)
+                .background(Color.Black.copy(alpha = if (isTv) 0.56f else 0.48f))
+                .pointerInput(Unit) {
+                    detectTapGestures { onDismiss() }
+                }
         ) {
             Surface(
                 color = GlassSurface,
@@ -120,32 +164,64 @@ internal fun PlayerSettingsDrawer(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .width(348.dp)
-                    .clickable(enabled = false) {}
+                    .width(if (isTv) 400.dp else 348.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* consume touch inside drawer */ }
+                    }
             ) {
                 val activeTab = drawerTab ?: PlayerDrawerTab.TRACKS
                 val currentResizeLabel = resizeLabels.getOrElse(resizeModeIndex) { "Fit" }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(20.dp)
+                        .padding(if (isTv) 22.dp else 20.dp)
                 ) {
-                    Text(
-                        text = activeTab.label,
-                        color = TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = listOfNotNull(
-                            telemetry.resolutionTag.takeIf { it.isNotBlank() },
-                            telemetry.videoCodec.takeIf { it.isNotBlank() },
-                            telemetry.audioCodec.takeIf { it.isNotBlank() }
-                        ).joinToString(" · "),
-                        color = TextSecondary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeTab.label,
+                                color = TextPrimary,
+                                fontSize = if (isTv) 20.sp else 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    telemetry.resolutionTag.takeIf { it.isNotBlank() },
+                                    telemetry.videoCodec.takeIf { it.isNotBlank() },
+                                    telemetry.audioCodec.takeIf { it.isNotBlank() }
+                                ).joinToString(" · "),
+                                color = TextSecondary,
+                                fontSize = if (isTv) 12.sp else 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        if (isTv) {
+                            TvPlayerPillButton(
+                                icon = Icons.Default.Close,
+                                label = "Close",
+                                modifier = Modifier
+                                    .focusRequester(closeFocusRequester)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        if (activeTab == PlayerDrawerTab.TRACKS) {
+                                            down = tabFocusRequesters[trackSubTab.coerceIn(0, 2)]
+                                        }
+                                    },
+                                onClick = onDismiss
+                            )
+                        }
+                    }
 
                     if (activeTab == PlayerDrawerTab.TRACKS) {
                         Row(
@@ -155,28 +231,62 @@ internal fun PlayerSettingsDrawer(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(CarbonSurface)
                                 .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
-                                .padding(4.dp)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             listOf("Audio", "Subtitles", "Style & Sync").forEachIndexed { idx, label ->
                                 val selected = trackSubTab == idx
+                                val tabInteraction = remember { MutableInteractionSource() }
+                                val tabFocused by tabInteraction.collectIsFocusedAsState()
+                                val tabBg by animateColorAsState(
+                                    targetValue = when {
+                                        tabFocused && isTv -> FocusHaloWhite
+                                        selected -> CinemaAmber
+                                        else -> Color.Transparent
+                                    },
+                                    label = "drawerSubTabBg"
+                                )
+                                val tabFg by animateColorAsState(
+                                    targetValue = when {
+                                        tabFocused && isTv -> ObsidianBg
+                                        selected -> ObsidianBg
+                                        else -> TextSecondary
+                                    },
+                                    label = "drawerSubTabFg"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(
+                                            if (isTv) {
+                                                Modifier
+                                                    .focusRequester(tabFocusRequesters[idx])
+                                                    .focusProperties {
+                                                        up = closeFocusRequester
+                                                        left = if (idx > 0) tabFocusRequesters[idx - 1] else FocusRequester.Cancel
+                                                        right = if (idx < 2) tabFocusRequesters[idx + 1] else FocusRequester.Cancel
+                                                    }
+                                            } else Modifier
+                                        )
                                         .clip(RoundedCornerShape(9.dp))
-                                        .background(if (selected) CinemaAmber else Color.Transparent)
-                                        .bouncyClickable(
-                                            scaleDown = 0.96f,
-                                            focusShape = RoundedCornerShape(9.dp),
-                                            focusScale = 1.02f
+                                        .background(tabBg)
+                                        .border(
+                                            width = if (tabFocused && isTv) 2.dp else 0.dp,
+                                            color = if (tabFocused && isTv && selected) CinemaAmber else if (tabFocused && isTv) FocusHaloWhite else Color.Transparent,
+                                            shape = RoundedCornerShape(9.dp)
+                                        )
+                                        .clickable(
+                                            interactionSource = tabInteraction,
+                                            indication = null
                                         ) { onSelectTrackSubTab(idx) }
-                                        .padding(vertical = 8.dp),
+                                        .padding(vertical = if (isTv) 10.dp else 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (selected) ObsidianBg else TextSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        color = tabFg,
+                                        fontSize = if (isTv) 12.sp else 11.sp,
+                                        fontWeight = if (selected || (tabFocused && isTv)) FontWeight.Bold else FontWeight.SemiBold,
                                         maxLines = 1
                                     )
                                 }
@@ -413,38 +523,11 @@ internal fun PlayerSettingsDrawer(
                                 if (chapters.isNotEmpty()) {
                                     item { DrawerSectionHeader("Chapters") }
                                     items(chapters) { ch ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(CarbonElevated.copy(alpha = 0.65f))
-                                                .bouncyClickable(
-                                                    scaleDown = 0.97f,
-                                                    focusShape = RoundedCornerShape(12.dp),
-                                                    focusScale = 1.02f
-                                                ) {
-                                                    onSeekChapter(ch.startSeconds * 1000L)
-                                                }
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = ch.name ?: "Chapter",
-                                                color = TextPrimary,
-                                                fontSize = 13.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = formatDurationMs(ch.startSeconds * 1000L),
-                                                color = CinemaAmber,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
+                                        DrawerChapterRow(
+                                            title = ch.name ?: "Chapter",
+                                            timeLabel = formatDurationMs(ch.startSeconds * 1000L),
+                                            onClick = { onSeekChapter(ch.startSeconds * 1000L) }
+                                        )
                                     }
                                 }
                             }
@@ -526,27 +609,122 @@ internal fun DrawerSectionHeader(title: String) {
 
 @Composable
 internal fun MediaInfoRow(label: String, value: String) {
+    val isTv = LocalIsTv.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (isTv) {
+                    Modifier
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        }
+                        .focusable(interactionSource = interactionSource)
+                } else Modifier
+            )
             .clip(RoundedCornerShape(12.dp))
-            .background(CarbonElevated.copy(alpha = 0.55f))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .background(
+                if (focused && isTv) FocusHaloWhite else CarbonElevated.copy(alpha = 0.55f)
+            )
+            .border(
+                width = if (focused && isTv) 2.dp else 0.dp,
+                color = if (focused && isTv) FocusHaloWhite else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = if (isTv) 11.dp else 10.dp)
     ) {
         Text(
             text = label,
-            color = TextMuted,
+            color = if (focused && isTv) ObsidianBg.copy(alpha = 0.72f) else TextMuted,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            color = TextPrimary,
+            color = if (focused && isTv) ObsidianBg else TextPrimary,
             fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = if (focused && isTv) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+internal fun DrawerChapterRow(
+    title: String,
+    timeLabel: String,
+    onClick: () -> Unit
+) {
+    val isTv = LocalIsTv.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.97f
+            focused && isTv -> 1.025f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "chapterRowScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused && isTv) FocusHaloWhite else CarbonElevated.copy(alpha = 0.65f),
+        label = "chapterRowBg"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (isTv) {
+                    Modifier.focusProperties {
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+                } else Modifier
+            )
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(
+                width = if (focused && isTv) 2.dp else 0.dp,
+                color = if (focused && isTv) FocusHaloWhite else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = if (isTv) 13.dp else 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = if (focused && isTv) ObsidianBg else TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = if (focused && isTv) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = timeLabel,
+            color = if (focused && isTv) ObsidianBg else CinemaAmber,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
@@ -557,37 +735,97 @@ internal fun DrawerOptionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.97f
+            focused && isTv -> 1.025f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "drawerRowScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv -> FocusHaloWhite
+            selected -> CinemaAmber.copy(alpha = 0.18f)
+            else -> CarbonElevated.copy(alpha = 0.55f)
+        },
+        label = "drawerRowBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv -> ObsidianBg
+            selected -> CinemaAmber
+            else -> TextPrimary
+        },
+        label = "drawerRowFg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv && selected -> CinemaAmber
+            focused && isTv -> FocusHaloWhite
+            selected -> CinemaAmber.copy(alpha = 0.50f)
+            else -> Color.Transparent
+        },
+        label = "drawerRowBorder"
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (isTv) {
+                    Modifier.focusProperties {
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+                } else Modifier
+            )
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) CinemaAmber.copy(alpha = 0.16f) else CarbonElevated.copy(alpha = 0.5f))
+            .background(bgColor)
             .border(
-                width = 1.dp,
-                color = if (selected) CinemaAmber.copy(alpha = 0.45f) else Color.Transparent,
+                width = if (focused && isTv) 2.dp else 1.dp,
+                color = borderColor,
                 shape = RoundedCornerShape(12.dp)
             )
-            .bouncyClickable(
-                scaleDown = 0.97f,
-                focusShape = RoundedCornerShape(12.dp),
-                focusScale = 1.02f,
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (isTv) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = label,
-            color = if (selected) CinemaAmber else TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = fgColor,
+            fontSize = if (isTv) 14.sp else 13.sp,
+            fontWeight = if (selected || (focused && isTv)) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         if (selected) {
-            Icon(Icons.Default.Check, contentDescription = "Selected", tint = CinemaAmber, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Default.Check,
+                contentDescription = "Selected",
+                tint = fgColor,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -598,23 +836,64 @@ internal fun DrawerMiniPill(
     highlight: Boolean = false,
     onClick: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.94f
+            focused && isTv -> 1.07f
+            else -> 1f
+        },
+        label = "drawerMiniScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv -> FocusHaloWhite
+            highlight -> CinemaAmber.copy(alpha = 0.22f)
+            else -> CarbonSurface
+        },
+        label = "drawerMiniBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv -> ObsidianBg
+            highlight -> CinemaAmber
+            else -> TextPrimary
+        },
+        label = "drawerMiniFg"
+    )
+
     Surface(
-        color = if (highlight) CinemaAmber.copy(alpha = 0.22f) else CarbonSurface,
+        color = bgColor,
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, if (highlight) CinemaAmber.copy(alpha = 0.6f) else HairlineBorder),
-        modifier = Modifier.bouncyClickable(
-            scaleDown = 0.94f,
-            focusShape = RoundedCornerShape(8.dp),
-            focusScale = 1.04f,
-            onClick = onClick
-        )
+        border = BorderStroke(
+            width = if (focused && isTv) 2.dp else 1.dp,
+            color = when {
+                focused && isTv -> FocusHaloWhite
+                highlight -> CinemaAmber.copy(alpha = 0.6f)
+                else -> HairlineBorder
+            }
+        ),
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Text(
             text = label,
-            color = if (highlight) CinemaAmber else TextPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            color = fgColor,
+            fontSize = if (isTv) 12.sp else 11.sp,
+            fontWeight = if (focused && isTv) FontWeight.Bold else FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isTv) 8.dp else 6.dp)
         )
     }
 }
@@ -626,29 +905,67 @@ internal fun DrawerChipButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.95f
+            focused && isTv -> 1.06f
+            else -> 1f
+        },
+        label = "drawerChipScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv -> FocusHaloWhite
+            selected -> CinemaAmber
+            else -> CarbonElevated.copy(alpha = 0.65f)
+        },
+        label = "drawerChipBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = when {
+            focused && isTv -> ObsidianBg
+            selected -> ObsidianBg
+            else -> TextPrimary
+        },
+        label = "drawerChipFg"
+    )
+
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) CinemaAmber else CarbonElevated.copy(alpha = 0.65f))
+            .background(bgColor)
             .border(
-                width = 1.dp,
-                color = if (selected) CinemaAmber else HairlineBorder,
+                width = if (focused && isTv) 2.dp else 1.dp,
+                color = when {
+                    focused && isTv && selected -> CinemaAmber
+                    focused && isTv -> FocusHaloWhite
+                    selected -> CinemaAmber
+                    else -> HairlineBorder
+                },
                 shape = RoundedCornerShape(10.dp)
             )
-            .bouncyClickable(
-                scaleDown = 0.95f,
-                focusShape = RoundedCornerShape(10.dp),
-                focusScale = 1.04f,
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onClick
             )
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+            .padding(vertical = if (isTv) 10.dp else 8.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (selected) ObsidianBg else TextPrimary,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = fgColor,
+            fontSize = if (isTv) 12.sp else 11.sp,
+            fontWeight = if (selected || (focused && isTv)) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
