@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +54,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -108,11 +113,15 @@ internal fun ErrorEmptyState(
     message: String,
     onRetry: () -> Unit,
     onSwitchServer: () -> Unit,
+    downloadBadgeCount: Int = 0,
+    onOpenDownloads: (() -> Unit)? = null,
     contentFocusRequester: FocusRequester? = null,
     railFocusRequester: FocusRequester? = null
 ) {
     val retryFocus = contentFocusRequester ?: remember { FocusRequester() }
+    val downloadsFocus = remember { FocusRequester() }
     val sourcesFocus = remember { FocusRequester() }
+    val showDownloadsShortcut = downloadBadgeCount > 0 && onOpenDownloads != null
 
     Box(
         modifier = Modifier
@@ -142,10 +151,24 @@ internal fun ErrorEmptyState(
                         modifier = Modifier
                             .focusRequester(retryFocus)
                             .focusProperties {
-                                right = sourcesFocus
+                                right = if (showDownloadsShortcut) downloadsFocus else sourcesFocus
                                 if (railFocusRequester != null) left = railFocusRequester
                             }
                     )
+                    if (showDownloadsShortcut) {
+                        ExpressiveFocusButton(
+                            text = "Downloads ($downloadBadgeCount)",
+                            icon = Icons.Default.Download,
+                            primary = false,
+                            onClick = onOpenDownloads!!,
+                            modifier = Modifier
+                                .focusRequester(downloadsFocus)
+                                .focusProperties {
+                                    left = retryFocus
+                                    right = sourcesFocus
+                                }
+                        )
+                    }
                     ExpressiveFocusButton(
                         text = "Sources",
                         icon = Icons.Default.AccountCircle,
@@ -154,7 +177,7 @@ internal fun ErrorEmptyState(
                         modifier = Modifier
                             .focusRequester(sourcesFocus)
                             .focusProperties {
-                                left = retryFocus
+                                left = if (showDownloadsShortcut) downloadsFocus else retryFocus
                             }
                     )
                 }
@@ -163,6 +186,81 @@ internal fun ErrorEmptyState(
     }
 }
 
+@Composable
+internal fun OfflineStatusBanner(
+    message: String,
+    downloadBadgeCount: Int,
+    onRetry: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    horizontalPad: androidx.compose.ui.unit.Dp
+) {
+    Surface(
+        color = CarbonElevated.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, HairlineBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPad, vertical = 8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.CloudOff,
+                contentDescription = null,
+                tint = ElectricCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Showing cached library",
+                    color = TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = message,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (downloadBadgeCount > 0) {
+                Surface(
+                    color = ExpressiveIndigoContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.bouncyClickable(onClick = onOpenDownloads)
+                ) {
+                    Text(
+                        text = "Downloads",
+                        color = ElectricCyan,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            Surface(
+                color = ElectricCyan,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.bouncyClickable(onClick = onRetry)
+            ) {
+                Text(
+                    text = "Retry",
+                    color = ObsidianBg,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeScreen(
     hasBothSources: Boolean,
@@ -175,6 +273,8 @@ internal fun HomeScreen(
     libraryItems: List<UnifiedMediaItem>,
     collections: List<UnifiedMediaItem>,
     downloadBadgeCount: Int,
+    isRefreshing: Boolean = false,
+    loadError: String? = null,
     onSelect: (UnifiedMediaItem) -> Unit,
     onSelectCollection: (UnifiedMediaItem) -> Unit,
     onPlay: (UnifiedMediaItem) -> Unit,
@@ -445,6 +545,18 @@ internal fun HomeScreen(
                         }
                     }
 
+                    if (!loadError.isNullOrBlank()) {
+                        item {
+                            OfflineStatusBanner(
+                                message = loadError,
+                                downloadBadgeCount = downloadBadgeCount,
+                                onRetry = onRefresh,
+                                onOpenDownloads = onOpenDownloads,
+                                horizontalPad = horizontalPad
+                            )
+                        }
+                    }
+
                     if (scrapeProgress.isRunning) {
                         item {
                             HomeScrapeBanner(scrapeProgress, horizontalPad)
@@ -668,38 +780,71 @@ internal fun HomeScreen(
         label = "homeHeaderBg"
     )
 
+    val pullState = rememberPullToRefreshState()
+
     Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 112.dp)
+        // Strictly mobile/tablet (!isTv) pull-to-refresh container
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            state = pullState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = isRefreshing,
+                    containerColor = CarbonElevated,
+                    color = ElectricCyan,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp)
+                )
+            },
+            modifier = Modifier.fillMaxSize()
         ) {
-            if (featured.isNotEmpty()) {
-                item {
-                    HeroCarousel(
-                        items = featured,
-                        onSelect = onSelect,
-                        onPlay = onPlay
-                    )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 112.dp)
+            ) {
+                if (featured.isNotEmpty()) {
+                    item {
+                        HeroCarousel(
+                            items = featured,
+                            onSelect = onSelect,
+                            onPlay = onPlay
+                        )
+                    }
+                } else {
+                    item { Spacer(Modifier.statusBarsPadding().height(72.dp)) }
                 }
-            } else {
-                item { Spacer(Modifier.statusBarsPadding().height(72.dp)) }
-            }
 
-            if (hasBothSources) {
-                item {
-                    SourceFilterBar(
-                        sourceFilter = sourceFilter,
-                        onSourceFilterChange = onSourceFilterChange,
-                        horizontalPad = horizontalPad,
-                        railFocusRequester = null
-                    )
+                if (!loadError.isNullOrBlank()) {
+                    item {
+                        OfflineStatusBanner(
+                            message = loadError,
+                            downloadBadgeCount = downloadBadgeCount,
+                            onRetry = onRefresh,
+                            onOpenDownloads = onOpenDownloads,
+                            horizontalPad = horizontalPad
+                        )
+                    }
                 }
-            }
 
-            if (scrapeProgress.isRunning) {
-                item { HomeScrapeBanner(scrapeProgress, horizontalPad) }
-            }
+                if (hasBothSources) {
+                    item {
+                        SourceFilterBar(
+                            sourceFilter = sourceFilter,
+                            onSourceFilterChange = onSourceFilterChange,
+                            horizontalPad = horizontalPad,
+                            railFocusRequester = null
+                        )
+                    }
+                }
+
+                if (scrapeProgress.isRunning) {
+                    item { HomeScrapeBanner(scrapeProgress, horizontalPad) }
+                }
 
             if (resumeItems.isNotEmpty()) {
                 item {
@@ -804,6 +949,7 @@ internal fun HomeScreen(
                     }
                 }
             }
+        }
         }
 
         Column(
@@ -1073,12 +1219,16 @@ internal fun HeroCarousel(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BrowseScreen(
     tab: NavTab,
     libraryItems: List<UnifiedMediaItem>,
     searchQuery: String,
     downloadBadgeCount: Int,
+    isRefreshing: Boolean = false,
+    loadError: String? = null,
+    onRefresh: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onSelect: (UnifiedMediaItem) -> Unit,
     onOpenDownloads: () -> Unit,
@@ -1366,45 +1516,88 @@ internal fun BrowseScreen(
             }
         }
 
-        if (filtered.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 100.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (tab == NavTab.MyList) "No favorites saved yet." else "No matching titles.",
-                    color = TextSecondary,
-                    fontSize = 14.sp
-                )
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (isTv) 152.dp else 112.dp),
-                contentPadding = PaddingValues(
-                    start = horizontalPad,
-                    end = horizontalPad,
-                    top = 8.dp,
-                    bottom = if (isTv) 42.dp else 112.dp
-                ),
-                horizontalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isTv) 24.dp else 18.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                itemsIndexed(filtered, key = { _, it -> it.id }) { idx, item ->
-                    ModernPosterCard(
-                        item = item,
-                        modifier = Modifier
-                            .then(if (idx == 0) Modifier.focusRequester(firstGridFocus) else Modifier)
-                            .then(
-                                if (idx == 0 && railFocusRequester != null) {
-                                    Modifier.focusProperties { left = railFocusRequester }
-                                } else Modifier
-                            ),
-                        onClick = { onSelect(item) }
+        if (!loadError.isNullOrBlank()) {
+            OfflineStatusBanner(
+                message = loadError,
+                downloadBadgeCount = downloadBadgeCount,
+                onRetry = onRefresh,
+                onOpenDownloads = onOpenDownloads,
+                horizontalPad = horizontalPad
+            )
+        }
+
+        val browseBody: @Composable () -> Unit = {
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 100.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (tab == NavTab.MyList) "No favorites saved yet." else "No matching titles.",
+                        color = TextSecondary,
+                        fontSize = 14.sp
                     )
                 }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = if (isTv) 152.dp else 112.dp),
+                    contentPadding = PaddingValues(
+                        start = horizontalPad,
+                        end = horizontalPad,
+                        top = 8.dp,
+                        bottom = if (isTv) 42.dp else 112.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isTv) 24.dp else 18.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(filtered, key = { _, it -> it.id }) { idx, item ->
+                        ModernPosterCard(
+                            item = item,
+                            modifier = Modifier
+                                .then(if (idx == 0) Modifier.focusRequester(firstGridFocus) else Modifier)
+                                .then(
+                                    if (idx == 0 && railFocusRequester != null) {
+                                        Modifier.focusProperties { left = railFocusRequester }
+                                    } else Modifier
+                                ),
+                            onClick = { onSelect(item) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!isTv) {
+            val browsePullState = rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                state = browsePullState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = browsePullState,
+                        isRefreshing = isRefreshing,
+                        containerColor = CarbonElevated,
+                        color = ElectricCyan,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                browseBody()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                browseBody()
             }
         }
     }

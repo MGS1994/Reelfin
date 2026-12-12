@@ -120,6 +120,7 @@ fun PlayerScreen(
     smbDb: SmbCatalogDatabase,
     initialItem: UnifiedMediaItem,
     nextEpisode: UnifiedMediaItem? = null,
+    startFromBeginning: Boolean = false,
     playbackPreferences: PlaybackPreferences = PlaybackPreferences(),
     onUpdatePreferences: (PlaybackPreferences) -> Unit = {},
     onPlayNext: ((UnifiedMediaItem) -> Unit)? = null,
@@ -241,8 +242,8 @@ fun PlayerScreen(
     var sleepRemainingMin by remember { mutableIntStateOf(0) }
 
     // Playback state (per-episode values keyed on initialItem.id)
-    val initialStartPosMs = remember(initialItem.id) {
-        if (!initialItem.isPlayed && initialItem.playbackPositionSeconds > 10) {
+    val initialStartPosMs = remember(initialItem.id, startFromBeginning) {
+        if (!startFromBeginning && !initialItem.isPlayed && initialItem.playbackPositionSeconds > 10) {
             initialItem.playbackPositionSeconds * 1000L
         } else {
             0L

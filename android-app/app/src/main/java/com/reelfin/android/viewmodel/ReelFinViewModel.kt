@@ -29,6 +29,8 @@ import com.reelfin.android.smb.SmbScrapeProgress
 import com.reelfin.android.tv.TvWatchNextManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,7 +57,8 @@ enum class SourceFilter(val label: String) {
 
 data class ActivePlayback(
     val item: UnifiedMediaItem,
-    val nextEpisode: UnifiedMediaItem? = null
+    val nextEpisode: UnifiedMediaItem? = null,
+    val startFromBeginning: Boolean = false
 )
 
 data class ReelFinUiState(
@@ -79,6 +82,7 @@ data class ReelFinUiState(
     val selectedItem: UnifiedMediaItem? = null,
     val activePlayback: ActivePlayback? = null,
     val loading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val loadError: String? = null,
     val searchQuery: String = "",
     val scrapeProgress: SmbScrapeProgress = SmbScrapeProgress(),
@@ -337,9 +341,11 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
 
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            val hadCachedData = _uiState.value.libraryItems.isNotEmpty() || _uiState.value.resumeItems.isNotEmpty()
             _uiState.update { state ->
                 state.copy(
-                    loading = state.libraryItems.isEmpty() && wantsJellyfin,
+                    loading = !hadCachedData && wantsJellyfin,
+                    isRefreshing = hadCachedData,
                     loadError = null
                 )
             }
@@ -348,6 +354,7 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
             val combinedNextUp = mutableListOf<UnifiedMediaItem>()
             val combinedLibrary = mutableListOf<UnifiedMediaItem>()
             val combinedCollections = mutableListOf<UnifiedMediaItem>()
+            var jellyfinFailed = false
             var errorText: String? = null
 
             if (wantsSmb) {
@@ -364,24 +371,35 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
                 runCatching {
                     val service = JellyfinClient.createService(activeSession.serverUrl)
                     val auth = JellyfinClient.authHeader(activeSession.deviceId, activeSession.accessToken)
-                    val jfResume = service.getResumeItems(auth, activeSession.userId).items
-                        .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
-                    val jfNextUp = runCatching {
-                        service.getNextUpItems(auth, activeSession.userId).items
-                            .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
-                    }.getOrDefault(emptyList())
-                    val jfLibrary = service.getLibraryItems(auth, activeSession.userId).items
-                        .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
-                    val jfCollections = runCatching {
-                        service.getCollections(auth, activeSession.userId).items
-                            .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
-                    }.getOrDefault(emptyList())
+                    coroutineScope {
+                        val resumeDeferred = async(Dispatchers.IO) {
+                            service.getResumeItems(auth, activeSession.userId).items
+                                .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                        }
+                        val nextUpDeferred = async(Dispatchers.IO) {
+                            runCatching {
+                                service.getNextUpItems(auth, activeSession.userId).items
+                                    .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                            }.getOrDefault(emptyList())
+                        }
+                        val libraryDeferred = async(Dispatchers.IO) {
+                            service.getLibraryItems(auth, activeSession.userId).items
+                                .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                        }
+                        val collectionsDeferred = async(Dispatchers.IO) {
+                            runCatching {
+                                service.getCollections(auth, activeSession.userId).items
+                                    .map { UnifiedMediaMapper.fromJellyfin(activeSession, it) }
+                            }.getOrDefault(emptyList())
+                        }
 
-                    combinedResume.addAll(0, jfResume)
-                    combinedNextUp.addAll(0, jfNextUp)
-                    combinedLibrary.addAll(0, jfLibrary)
-                    combinedCollections.addAll(jfCollections)
+                        combinedResume.addAll(0, resumeDeferred.await())
+                        combinedNextUp.addAll(0, nextUpDeferred.await())
+                        combinedLibrary.addAll(0, libraryDeferred.await())
+                        combinedCollections.addAll(collectionsDeferred.await())
+                    }
                 }.onFailure { err ->
+                    jellyfinFailed = true
                     if (!wantsSmb || combinedLibrary.isEmpty()) {
                         errorText = err.message ?: "Could not reach ${activeSession.serverName}"
                     }
@@ -389,12 +407,15 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
             }
 
             _uiState.update { state ->
+                // Preserve previously cached Jellyfin shelves when a background refresh fails so UI never goes blank
+                val keepCached = jellyfinFailed && !wantsSmb && state.libraryItems.isNotEmpty()
                 state.copy(
-                    resumeItems = combinedResume,
-                    nextUpItems = combinedNextUp,
-                    libraryItems = combinedLibrary,
-                    collections = combinedCollections,
+                    resumeItems = if (keepCached) state.resumeItems else combinedResume,
+                    nextUpItems = if (keepCached) state.nextUpItems else combinedNextUp,
+                    libraryItems = if (keepCached) state.libraryItems else combinedLibrary,
+                    collections = if (keepCached) state.collections else combinedCollections,
                     loading = false,
+                    isRefreshing = false,
                     loadError = errorText
                 )
             }
@@ -428,13 +449,17 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(showDownloadsScreen = show) }
     }
 
-    fun startPlayback(target: UnifiedMediaItem, explicitNext: UnifiedMediaItem? = null) {
+    fun startPlayback(
+        target: UnifiedMediaItem,
+        explicitNext: UnifiedMediaItem? = null,
+        startFromBeginning: Boolean = false
+    ) {
         val activeSession = _uiState.value.session
         val shares = _uiState.value.smbShares
         viewModelScope.launch {
             runCatching {
                 if (target.origin == MediaOrigin.OFFLINE || !target.localFilePath.isNullOrBlank()) {
-                    _uiState.update { it.copy(activePlayback = ActivePlayback(target, explicitNext)) }
+                    _uiState.update { it.copy(activePlayback = ActivePlayback(target, explicitNext, startFromBeginning)) }
                     return@runCatching
                 }
 
@@ -457,7 +482,7 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
                                     localSubtitlePath = epOffline.localSubtitlePath
                                 )
                             } else firstToPlay
-                            _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp)) }
+                            _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp, startFromBeginning)) }
                         }
                     } else {
                         val nextEp = explicitNext ?: findNextSmbEpisode(target, smbDb, shares)
@@ -468,7 +493,7 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
                                 localSubtitlePath = localCopy.localSubtitlePath
                             )
                         } else target
-                        _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp)) }
+                        _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp, startFromBeginning)) }
                     }
                 } else {
                     if (localCopy != null) {
@@ -483,7 +508,8 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
                                         localFilePath = localCopy.localVideoPath,
                                         localSubtitlePath = localCopy.localSubtitlePath
                                     ),
-                                    nextEp
+                                    nextEp,
+                                    startFromBeginning
                                 )
                             )
                         }
@@ -512,11 +538,11 @@ class ReelFinViewModel(application: Application) : AndroidViewModel(application)
                                     localSubtitlePath = epOffline.localSubtitlePath
                                 )
                             } else mappedFirst
-                            _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp)) }
+                            _uiState.update { it.copy(activePlayback = ActivePlayback(playable, nextEp, startFromBeginning)) }
                         }
                     } else {
                         val nextEp = explicitNext ?: findNextJellyfinEpisode(sess, jf)
-                        _uiState.update { it.copy(activePlayback = ActivePlayback(target, nextEp)) }
+                        _uiState.update { it.copy(activePlayback = ActivePlayback(target, nextEp, startFromBeginning)) }
                     }
                 }
             }

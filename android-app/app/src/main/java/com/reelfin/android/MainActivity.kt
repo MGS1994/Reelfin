@@ -19,12 +19,18 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.reelfin.android.data.JellyfinClient
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.tv.isAndroidTvDevice
 import com.reelfin.android.ui.ReelFinApp
 import com.reelfin.android.ui.theme.ReelFinTheme
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        private val coilInitialized = AtomicBoolean(false)
+    }
 
     var isInPipMode by mutableStateOf(false)
         private set
@@ -48,23 +54,30 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
 
-        // Configure high-speed Coil memory & disk cache for buttery 120Hz scrolling
-        val imageLoader = ImageLoader.Builder(applicationContext)
-            .memoryCache {
-                MemoryCache.Builder(applicationContext)
-                    .maxSizePercent(0.25)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(applicationContext.cacheDir.resolve("reelfin_image_cache"))
-                    .maxSizeBytes(150L * 1024L * 1024L)
-                    .build()
-            }
-            .crossfade(true)
-            .respectCacheHeaders(false)
-            .build()
-        Coil.setImageLoader(imageLoader)
+        // Initialize Coil once per process, sharing HTTP/2 sockets with JellyfinClient and tuning RAM for TV sticks
+        if (coilInitialized.compareAndSet(false, true)) {
+            val appCtx = applicationContext
+            val memPercent = if (isTvDevice) 0.16 else 0.25
+            val diskBytes = if (isTvDevice) 100L * 1024L * 1024L else 150L * 1024L * 1024L
+            val imageLoader = ImageLoader.Builder(appCtx)
+                .okHttpClient { JellyfinClient.sharedOkHttpClient }
+                .allowRgb565(true)
+                .memoryCache {
+                    MemoryCache.Builder(appCtx)
+                        .maxSizePercent(memPercent)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(appCtx.cacheDir.resolve("reelfin_image_cache"))
+                        .maxSizeBytes(diskBytes)
+                        .build()
+                }
+                .crossfade(true)
+                .respectCacheHeaders(false)
+                .build()
+            Coil.setImageLoader(imageLoader)
+        }
 
         setContent {
             ReelFinTheme {

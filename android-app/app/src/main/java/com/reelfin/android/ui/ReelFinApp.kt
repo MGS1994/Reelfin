@@ -178,6 +178,7 @@ fun ReelFinApp(
                 smbDb = vm.smbDb,
                 initialItem = route.playback.item,
                 nextEpisode = route.playback.nextEpisode,
+                startFromBeginning = route.playback.startFromBeginning,
                 playbackPreferences = state.playbackPreferences,
                 onUpdatePreferences = vm::updatePlaybackPreferences,
                 onPlayNext = vm::playNextEpisode,
@@ -215,7 +216,7 @@ fun ReelFinApp(
                     onStartDownload = { target -> OfflineDownloadManager.startDownload(context, target, route.session) },
                     onCancelOrDeleteDownload = { id -> OfflineDownloadManager.cancelOrDeleteDownload(context, id) },
                     onBack = { vm.selectItem(null) },
-                    onPlay = { itemToPlay, nextEp -> vm.startPlayback(itemToPlay, nextEp) },
+                    onPlay = { itemToPlay, nextEp, fromStart -> vm.startPlayback(itemToPlay, nextEp, fromStart) },
                     onMetadataUpdated = { vm.onSmbMetadataUpdated(route.item) }
                 )
             }
@@ -278,6 +279,8 @@ fun ReelFinApp(
                                 message = state.loadError!!,
                                 onRetry = vm::refreshLibrary,
                                 onSwitchServer = { showSettingsDialog = true },
+                                downloadBadgeCount = downloadBadgeCount,
+                                onOpenDownloads = { vm.setShowDownloads(true) },
                                 contentFocusRequester = contentFocusRequester,
                                 railFocusRequester = if (isTv) railFocusRequester else null
                             )
@@ -299,6 +302,8 @@ fun ReelFinApp(
                                         libraryItems = filteredLibrary,
                                         collections = if (effectiveFilter == SourceFilter.SMB) emptyList() else state.collections,
                                         downloadBadgeCount = downloadBadgeCount,
+                                        isRefreshing = state.isRefreshing,
+                                        loadError = state.loadError,
                                         onSelect = vm::selectItem,
                                         onSelectCollection = vm::selectCollection,
                                         onPlay = { vm.startPlayback(it) },
@@ -336,6 +341,9 @@ fun ReelFinApp(
                                         libraryItems = filteredLibrary,
                                         searchQuery = state.searchQuery,
                                         downloadBadgeCount = downloadBadgeCount,
+                                        isRefreshing = state.isRefreshing,
+                                        loadError = state.loadError,
+                                        onRefresh = vm::refreshLibrary,
                                         onSearchQueryChange = vm::setSearchQuery,
                                         onSelect = vm::selectItem,
                                         onOpenDownloads = { vm.setShowDownloads(true) },

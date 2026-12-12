@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
 import com.reelfin.android.tv.LocalIsTv
 import com.reelfin.android.ui.theme.CarbonElevated
@@ -256,9 +257,14 @@ fun CinemaArtwork(
     url: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    showShimmer: Boolean = true
 ) {
     if (url.isBlank()) {
+        if (!showShimmer) {
+            Box(modifier = modifier)
+            return
+        }
         Box(
             modifier = modifier.background(
                 Brush.linearGradient(
@@ -283,12 +289,34 @@ fun CinemaArtwork(
             .crossfade(240)
             .build()
     }
-    AsyncImage(
-        model = request,
-        contentDescription = contentDescription,
-        contentScale = contentScale,
-        modifier = modifier.background(CarbonSurface)
-    )
+    if (!showShimmer) {
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+        return
+    }
+    var isLoading by remember(url) { mutableStateOf(true) }
+    Box(modifier = modifier.background(CarbonSurface)) {
+        if (isLoading) {
+            ShimmerBox(
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(0.dp)
+            )
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            onState = { state ->
+                isLoading = state is AsyncImagePainter.State.Loading ||
+                    state is AsyncImagePainter.State.Empty
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
 
 @Composable

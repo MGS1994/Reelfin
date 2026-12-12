@@ -36,9 +36,9 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -96,7 +96,7 @@ internal fun DetailScreen(
     onStartDownload: (UnifiedMediaItem) -> Unit,
     onCancelOrDeleteDownload: (String) -> Unit,
     onBack: () -> Unit,
-    onPlay: (UnifiedMediaItem, UnifiedMediaItem?) -> Unit,
+    onPlay: (UnifiedMediaItem, UnifiedMediaItem?, Boolean) -> Unit,
     onMetadataUpdated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -335,14 +335,27 @@ internal fun DetailScreen(
         else -> "Play Now"
     }
 
+    val canStartOver = when {
+        item.type == "Series" && isLoadingEpisodes && episodes.isEmpty() -> false
+        item.type == "Series" && episodesError != null && episodes.isEmpty() -> false
+        item.type == "Series" && primaryEpisode != null ->
+            !primaryEpisode.isPlayed && primaryEpisode.playbackPositionSeconds > 15
+        item.type == "Series" -> false
+        else -> !isPlayed && item.playbackPositionSeconds > 15
+    }
+
     fun triggerPrimaryPlay() {
         when {
             item.type == "Series" && isLoadingEpisodes && episodes.isEmpty() -> Unit
             item.type == "Series" && episodesError != null && episodes.isEmpty() -> {
                 episodesReloadTick++
             }
-            else -> onPlay(primaryTarget, primaryNext)
+            else -> onPlay(primaryTarget, primaryNext, false)
         }
+    }
+
+    fun triggerStartOver() {
+        onPlay(primaryTarget, primaryNext, true)
     }
 
     val meta = listOfNotNull(
@@ -374,6 +387,7 @@ internal fun DetailScreen(
         var focusedEpisode by remember(initialItem.id) { mutableStateOf<UnifiedMediaItem?>(null) }
 
         val playFocus = remember { FocusRequester() }
+        val startOverFocus = remember { FocusRequester() }
         val myListFocus = remember { FocusRequester() }
         val watchedFocus = remember { FocusRequester() }
         val fixMatchFocus = remember { FocusRequester() }
@@ -555,10 +569,27 @@ internal fun DetailScreen(
                                 modifier = Modifier
                                     .focusRequester(playFocus)
                                     .focusProperties {
-                                        right = myListFocus
+                                        right = if (canStartOver) startOverFocus else myListFocus
                                         down = actionDownTarget
                                     }
                             )
+
+                            if (canStartOver) {
+                                ExpressiveFocusButton(
+                                    text = "Start Over",
+                                    icon = Icons.Default.Replay,
+                                    primary = false,
+                                    onFocused = { focusedEpisode = null },
+                                    onClick = ::triggerStartOver,
+                                    modifier = Modifier
+                                        .focusRequester(startOverFocus)
+                                        .focusProperties {
+                                            left = playFocus
+                                            right = myListFocus
+                                            down = actionDownTarget
+                                        }
+                                )
+                            }
 
                             ExpressiveFocusButton(
                                 text = if (isFavorite) "In My List" else "My List",
@@ -569,7 +600,7 @@ internal fun DetailScreen(
                                 modifier = Modifier
                                     .focusRequester(myListFocus)
                                     .focusProperties {
-                                        left = playFocus
+                                        left = if (canStartOver) startOverFocus else playFocus
                                         right = watchedFocus
                                         down = actionDownTarget
                                     }
@@ -712,13 +743,45 @@ internal fun DetailScreen(
 
                     if (isLoadingEpisodes) {
                         item {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.padding(horizontal = horizontalPad, vertical = 14.dp)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                userScrollEnabled = false
                             ) {
-                                CircularProgressIndicator(color = ElectricCyan, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
-                                Text("Loading episodes...", color = TextSecondary, fontSize = 14.sp)
+                                items(4) {
+                                    Surface(
+                                        color = CarbonSurface.copy(alpha = 0.92f),
+                                        shape = RoundedCornerShape(18.dp),
+                                        border = BorderStroke(1.dp, HairlineBorder),
+                                        modifier = Modifier.width(292.dp)
+                                    ) {
+                                        Column {
+                                            ShimmerBox(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(16f / 9f),
+                                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                                            )
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                ShimmerBox(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.72f)
+                                                        .height(14.dp),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                                ShimmerBox(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.45f)
+                                                        .height(11.dp),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else if (episodesError != null) {
@@ -791,7 +854,7 @@ internal fun DetailScreen(
                                                 focusShape = epCardShape,
                                                 focusScale = 1.045f,
                                                 onFocused = { focusedEpisode = ep }
-                                            ) { onPlay(ep, nextEp) }
+                                            ) { onPlay(ep, nextEp, false) }
                                     ) {
                                         Column {
                                             Box(
@@ -1061,14 +1124,36 @@ internal fun DetailScreen(
 
                         Spacer(Modifier.height(18.dp))
 
-                        ExpressiveFocusButton(
-                            text = playButtonLabel,
-                            icon = if (item.type == "Series" && isLoadingEpisodes && episodes.isEmpty()) null else Icons.Default.PlayArrow,
-                            enabled = !(item.type == "Series" && isLoadingEpisodes && episodes.isEmpty()),
-                            primary = true,
-                            onClick = ::triggerPrimaryPlay,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (canStartOver) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ExpressiveFocusButton(
+                                    text = playButtonLabel,
+                                    icon = Icons.Default.PlayArrow,
+                                    primary = true,
+                                    onClick = ::triggerPrimaryPlay,
+                                    modifier = Modifier.weight(1.25f)
+                                )
+                                ExpressiveFocusButton(
+                                    text = "Start Over",
+                                    icon = Icons.Default.Replay,
+                                    primary = false,
+                                    onClick = ::triggerStartOver,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else {
+                            ExpressiveFocusButton(
+                                text = playButtonLabel,
+                                icon = if (item.type == "Series" && isLoadingEpisodes && episodes.isEmpty()) null else Icons.Default.PlayArrow,
+                                enabled = !(item.type == "Series" && isLoadingEpisodes && episodes.isEmpty()),
+                                primary = true,
+                                onClick = ::triggerPrimaryPlay,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1184,16 +1269,43 @@ internal fun DetailScreen(
                     item { SectionTitle("Episodes") }
 
                     if (isLoadingEpisodes) {
-                        item {
+                        items(4) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                                    .padding(horizontal = horizontalPad, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CircularProgressIndicator(color = ElectricCyan, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
-                                Text("Loading episodes...", color = TextSecondary, fontSize = 13.sp)
+                                ShimmerBox(
+                                    modifier = Modifier
+                                        .width(136.dp)
+                                        .aspectRatio(16f / 9f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ShimmerBox(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.75f)
+                                            .height(14.dp),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    ShimmerBox(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.42f)
+                                            .height(11.dp),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    ShimmerBox(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.9f)
+                                            .height(10.dp),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                }
                             }
                         }
                     } else if (episodesError != null) {
@@ -1253,7 +1365,7 @@ internal fun DetailScreen(
                                         scaleDown = 0.98f,
                                         focusShape = RoundedCornerShape(14.dp),
                                         focusScale = 1.015f
-                                    ) { onPlay(ep, nextEp) }
+                                    ) { onPlay(ep, nextEp, false) }
                                     .clip(RoundedCornerShape(14.dp))
                                     .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
